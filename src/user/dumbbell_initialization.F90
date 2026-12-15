@@ -52,6 +52,9 @@ subroutine dumbbell_initialize_topography( D, G, param_file, max_depth )
   real    :: x, y   ! Fractional x- and y- positions [nondim]
   real    :: dblen  ! Lateral length scale for dumbbell [km] or [m]
   real    :: dbfrac ! Meridional fraction for narrow part of dumbbell [nondim]
+  real    :: shelf_frac       ! Fractional width of sloped sidewall inside the narrow strait [nondim]
+  real    :: shelf_depth_frac ! Depth at the strait sidewall as a fraction of max_depth [nondim]
+  real    :: dist_wall        ! Normalized distance from strait sidewall toward centerline [nondim]
   logical :: dbrotate ! If true, rotate this configuration
   integer :: i, j
 
@@ -64,6 +67,14 @@ subroutine dumbbell_initialize_topography( D, G, param_file, max_depth )
   call get_param(param_file, mdl, "DUMBBELL_ROTATION", dbrotate, &
                 'Logical for rotation of dumbbell domain.', &
                  default=.false., do_not_log=.false.)
+  call get_param(param_file, mdl, "DUMBBELL_SHELF_FRAC", shelf_frac, &
+                 'Fractional half-width of an optional sloping shelf along the narrow '//&
+                 'strait sidewalls (0 disables the slope).', &
+                 units='nondim', default=0.0, do_not_log=.false.)
+  call get_param(param_file, mdl, "DUMBBELL_SHELF_DEPTH_FRAC", shelf_depth_frac, &
+                 'Depth at the narrow strait sidewall as a fraction of MAXIMUM_DEPTH when '//&
+                 'DUMBBELL_SHELF_FRAC > 0.', &
+                 units='nondim', default=1.0, do_not_log=.false.)
 
   if (G%x_axis_units(1:1) == 'm') then
     dblen = dblen*1.e3
@@ -77,6 +88,13 @@ subroutine dumbbell_initialize_topography( D, G, param_file, max_depth )
       D(i,j) = G%max_depth
       if ((y>=-0.25 .and. y<=0.25) .and. (x <= -0.5*dbfrac .or. x >= 0.5*dbfrac)) then
         D(i,j) = 0.0
+      elseif ((shelf_frac > 0.0) .and. ((y >= -0.25) .and. (y <= 0.25)) .and. &
+              (abs(x) < 0.5*dbfrac)) then
+        dist_wall = (0.5*dbfrac - abs(x)) / (0.5*dbfrac)
+        if (dist_wall < shelf_frac) then
+          D(i,j) = G%max_depth * (shelf_depth_frac + &
+                   (1.0 - shelf_depth_frac) * (dist_wall / shelf_frac))
+        endif
       endif
     enddo ; enddo
   else
@@ -87,6 +105,13 @@ subroutine dumbbell_initialize_topography( D, G, param_file, max_depth )
       D(i,j) = G%max_depth
       if ((x>=-0.25 .and. x<=0.25) .and. (y <= -0.5*dbfrac .or. y >= 0.5*dbfrac)) then
         D(i,j) = 0.0
+      elseif ((shelf_frac > 0.0) .and. ((x >= -0.25) .and. (x <= 0.25)) .and. &
+              (abs(y) < 0.5*dbfrac)) then
+        dist_wall = (0.5*dbfrac - abs(y)) / (0.5*dbfrac)
+        if (dist_wall < shelf_frac) then
+          D(i,j) = G%max_depth * (shelf_depth_frac + &
+                   (1.0 - shelf_depth_frac) * (dist_wall / shelf_frac))
+        endif
       endif
     enddo ; enddo
   endif

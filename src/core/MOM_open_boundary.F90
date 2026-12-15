@@ -34,7 +34,9 @@ use MOM_time_manager,         only : set_date, time_type, time_minus_signed
 use MOM_tracer_registry,      only : tracer_type, tracer_registry_type, tracer_name_lookup
 use MOM_unit_scaling,         only : unit_scale_type
 use MOM_variables,            only : thermo_var_ptrs
-use MOM_verticalGrid,         only : verticalGrid_type
+!GEM [PR 4] Category: (c) reservoirs - import get_thickness_units for thickness reservoir restarts
+!GEM use MOM_verticalGrid,         only : verticalGrid_type
+use MOM_verticalGrid,         only : verticalGrid_type, get_thickness_units
 
 implicit none ; private
 
@@ -458,7 +460,9 @@ type, public :: ocean_OBC_type
   logical :: ramping_is_activated = .false. !< True if the ramping has been initialized
   real :: ramp_timescale                    !< If ramp is True, use this timescale for ramping [T ~> s].
   real :: trunc_ramp_time                   !< If ramp is True, time after which ramp is done [T ~> s].
-  real :: ramp_value                        !< If ramp is True, where we are on the ramp from
+  !GEM [PR 5] Category: (a) obc algo, (d) input parameter related error - initialize ramp_value
+  !GEM real :: ramp_value                        !< If ramp is True, where we are on the ramp from
+  real :: ramp_value = 1.0                  !< If ramp is True, where we are on the ramp from
                                             !! zero to one [nondim].
   type(time_type) :: ramp_start_time        !< Time when model was started.
   integer :: remap_answer_date  !< The vintage of the order of arithmetic and expressions to use
@@ -581,9 +585,13 @@ subroutine open_boundary_config(G, US, param_file, OBC)
         (freeslip_vorticity .and. computed_vorticity) .or.  &
         (freeslip_vorticity .and. specified_vorticity) .or.  &
         (computed_vorticity .and. specified_vorticity))  &
+      !GEM [PR 2] Category: (d) input parameter related error - obsolete param name OBC_IMPORTED_VORTICITY
+      !GEM call MOM_error(FATAL, "MOM_open_boundary.F90, open_boundary_config:\n"//&
+      !GEM "Only one of OBC_ZERO_VORTICITY, OBC_FREESLIP_VORTICITY, OBC_COMPUTED_VORTICITY\n"//&
+      !GEM "and OBC_IMPORTED_VORTICITY can be True at once.")
       call MOM_error(FATAL, "MOM_open_boundary.F90, open_boundary_config:\n"//&
       "Only one of OBC_ZERO_VORTICITY, OBC_FREESLIP_VORTICITY, OBC_COMPUTED_VORTICITY\n"//&
-      "and OBC_IMPORTED_VORTICITY can be True at once.")
+      "and OBC_SPECIFIED_VORTICITY can be True at once.")
     ! "config" is set from OBC_XXX_VORTICITY if they are used.
     if (zero_vorticity) then
       config = 'zero'
@@ -645,9 +653,13 @@ subroutine open_boundary_config(G, US, param_file, OBC)
         (freeslip_strain .and. computed_strain) .or.  &
         (freeslip_strain .and. specified_strain) .or.  &
         (computed_strain .and. specified_strain))  &
+      !GEM [PR 2] Category: (d) input parameter related error - obsolete param name OBC_IMPORTED_STRAIN
+      !GEM call MOM_error(FATAL, "MOM_open_boundary.F90, open_boundary_config: \n"//&
+      !GEM "Only one of OBC_ZERO_STRAIN, OBC_FREESLIP_STRAIN, OBC_COMPUTED_STRAIN \n"//&
+      !GEM "and OBC_IMPORTED_STRAIN can be True at once.")
       call MOM_error(FATAL, "MOM_open_boundary.F90, open_boundary_config: \n"//&
       "Only one of OBC_ZERO_STRAIN, OBC_FREESLIP_STRAIN, OBC_COMPUTED_STRAIN \n"//&
-      "and OBC_IMPORTED_STRAIN can be True at once.")
+      "and OBC_SPECIFIED_STRAIN can be True at once.")
     ! "config" is set from OBC_XXX_STRAIN if they are used.
     if (zero_strain) then
       config = 'zero'
@@ -829,7 +841,10 @@ subroutine open_boundary_config(G, US, param_file, OBC)
   ! if (open_boundary_query(OBC, needs_ext_seg_data=.true.)) &
   !   call initialize_segment_data(G, OBC, param_file)
 
-  if (open_boundary_query(OBC, apply_open_OBC=.true.)) then
+  !GEM [PR 2] Category: (d) input parameter related error - read rad params if only *_TAN/*_GRAD used
+  !GEM if (open_boundary_query(OBC, apply_open_OBC=.true.)) then
+  if (open_boundary_query(OBC, apply_open_OBC=.true.) .or. &
+      OBC%radiation_BCs_exist_globally .or. OBC%oblique_BCs_exist_globally) then
     call get_param(param_file, mdl, "OBC_RADIATION_MAX", OBC%rx_max, &
                    "The maximum magnitude of the baroclinic radiation velocity (or speed of "//&
                    "characteristics), in gridpoints per timestep.  This is only "//&
@@ -879,22 +894,46 @@ subroutine open_boundary_config(G, US, param_file, OBC)
   Lscale_in = 0.
   Lscale_out = 0.
   if (open_boundary_query(OBC, apply_open_OBC=.true.)) then
-    call get_param(param_file, mdl, "OBC_THICKNESS_RESERVOIR_LENGTH_SCALE_OUT ", Lscale_out, &
-                   "An effective length scale for restoring the layer thickness "//&
-                   "at the boundaries to externally imposed values when the flow "//&
-                   "is exiting the domain.", units="m", default=0.0, scale=US%m_to_L)
-
-    call get_param(param_file, mdl, "OBC_THICKNESS_RESERVOIR_LENGTH_SCALE_IN ", Lscale_in, &
+    !GEM [PR 2] Category: (d) input parameter related error, (c) reservoirs - trailing space & inverted docs
+    !GEM call get_param(param_file, mdl, "OBC_THICKNESS_RESERVOIR_LENGTH_SCALE_OUT ", Lscale_out, &
+    !GEM   "An effective length scale for restoring the layer thickness "//&
+    !GEM   "at the boundaries to externally imposed values when the flow "//&
+    !GEM   "is exiting the domain.", units="m", default=0.0, scale=US%m_to_L)
+    !GEM call get_param(param_file, mdl, "OBC_THICKNESS_RESERVOIR_LENGTH_SCALE_IN ", Lscale_in, &
+    !GEM   "An effective length scale for restoring the layer thickness "//&
+    !GEM   "at the boundaries to values from the interior when the flow "//&
+    !GEM   "is entering the domain.", units="m", default=0.0, scale=US%m_to_L)
+    call get_param(param_file, mdl, "OBC_THICKNESS_RESERVOIR_LENGTH_SCALE_OUT", Lscale_out, &
                    "An effective length scale for restoring the layer thickness "//&
                    "at the boundaries to values from the interior when the flow "//&
+                   "is exiting the domain.", units="m", default=0.0, scale=US%m_to_L)
+
+    call get_param(param_file, mdl, "OBC_THICKNESS_RESERVOIR_LENGTH_SCALE_IN", Lscale_in, &
+                   "An effective length scale for restoring the layer thickness "//&
+                   "at the boundaries to externally imposed values when the flow "//&
                    "is entering the domain.", units="m", default=0.0, scale=US%m_to_L)
   endif
 
   do n=1,OBC%number_of_segments
-    OBC%segment(n)%Th_InvLscale_in = 0.0
-    if (Lscale_in>0.) OBC%segment(n)%Th_InvLscale_in =  1.0/Lscale_in
-    OBC%segment(n)%Th_InvLscale_out = 0.0
-    if (Lscale_out>0.) OBC%segment(n)%Th_InvLscale_out =  1.0/Lscale_out
+    !GEM [PR 4] Category: (c) reservoirs - use tracer sentinel convention (0 -> -1 instant, <0 -> 0 frozen)
+    !GEM OBC%segment(n)%Th_InvLscale_in = 0.0
+    !GEM if (Lscale_in>0.) OBC%segment(n)%Th_InvLscale_in =  1.0/Lscale_in
+    !GEM OBC%segment(n)%Th_InvLscale_out = 0.0
+    !GEM if (Lscale_out>0.) OBC%segment(n)%Th_InvLscale_out =  1.0/Lscale_out
+    if (Lscale_in > 0.0) then
+      OBC%segment(n)%Th_InvLscale_in = 1.0 / Lscale_in
+    elseif (Lscale_in < 0.0) then
+      OBC%segment(n)%Th_InvLscale_in = 0.0
+    else ! (Lscale_in == 0.0) then
+      OBC%segment(n)%Th_InvLscale_in = -1.0 ! A nondim sentinel value
+    endif
+    if (Lscale_out > 0.0) then
+      OBC%segment(n)%Th_InvLscale_out = 1.0 / Lscale_out
+    elseif (Lscale_out < 0.0) then
+      OBC%segment(n)%Th_InvLscale_out = 0.0
+    else ! (Lscale_out == 0.0) then
+      OBC%segment(n)%Th_InvLscale_out = -1.0 ! A nondim sentinel value
+    endif
     if (Lscale_in>0. .or. Lscale_out>0.) then
       if (OBC%segment(n)%is_E_or_W_2) then
         OBC%thickness_x_reservoirs_used = .true.
@@ -1183,6 +1222,12 @@ subroutine allocate_segment_field_data(field, OBC, segment, US, inputdir, filena
       nk_dst = field%nk_src
 
     else ! nk_src = 1
+      !GEM [PR 6] Category: (d) input parameter related error, (a) obc algo - 2D input for 3D field causes OOB (added)
+      if ((field%name /= 'SSH') .and. (nz > 1)) &
+        call MOM_error(FATAL, "allocate_segment_field_data: 2-D input field (nk_src <= 1) "//&
+                       "for 3-D OBC variable '" // trim(field%name) // "' in file " // &
+                       trim(full_filename) // " requires nz == 1 or a 3-D field with dz.")
+      !GEM [PR 6] end
       nk_dst = 1
 
     endif
@@ -1191,10 +1236,17 @@ subroutine allocate_segment_field_data(field, OBC, segment, US, inputdir, filena
   else  ! This data is not being read from a file.
     field%value = field%scale * value
     ! Change the sign of the specified velocities, depending on the number of quarter turns of the grid.
+    !GEM [PR 5] Category: (a) obc algo - DVDX/DUDY missing rotation sign flip for qturns=1,3 in value: path
+    !GEM if ( ( ((field%name == 'U') .or. (field%name == 'Uamp')) .and. &
+    !GEM        ((qturns == 1) .or. (qturns == 2)) ) .or. &
+    !GEM      ( ((field%name == 'V') .or. (field%name == 'Vamp')) .and. &
+    !GEM        ((qturns == 3) .or. (qturns == 2)) ) ) &
     if ( ( ((field%name == 'U') .or. (field%name == 'Uamp')) .and. &
            ((qturns == 1) .or. (qturns == 2)) ) .or. &
          ( ((field%name == 'V') .or. (field%name == 'Vamp')) .and. &
-           ((qturns == 3) .or. (qturns == 2)) ) ) &
+           ((qturns == 3) .or. (qturns == 2)) ) .or. &
+         ( ((field%name == 'DVDX') .or. (field%name == 'DUDY')) .and. &
+           ((qturns == 1) .or. (qturns == 3)) ) ) &
       field%value = -field%value
 
     ! Check if this is a tidal field. If so, the number of expected constituents must be 1.
@@ -1233,7 +1285,9 @@ subroutine initialize_segment_data(GV, US, OBC, PF, turns, use_temperature)
                                                  !! salinity used as state variables.
 
   ! Local variables
-  integer :: n, n_seg, m, num_manifest_fields, mm
+  !GEM [PR 3] Category: (b) bgc, (c) reservoirs - add nt for BGC tr_Reg sync
+  !GEM integer :: n, n_seg, m, num_manifest_fields, mm
+  integer :: n, n_seg, m, num_manifest_fields, mm, nt
   character(len=1024) :: segstr
   character(len=256) :: filename
   character(len=20)  :: segname, suffix
@@ -1250,6 +1304,9 @@ subroutine initialize_segment_data(GV, US, OBC, PF, turns, use_temperature)
   integer, dimension(1) :: single_pelist
   type(external_tracers_segments_props), pointer :: obgc_segments_props_list =>NULL()
   logical :: check_ts_needed ! Check if temperature and salinity are explicitly specified.
+  !GEM [PR 2] Category: (d) input parameter related error - local flag for vort/strain fields (added)
+  logical :: vort_strain_used ! True if field is used by OBC vorticity or strain configuration.
+  !GEM [PR 2] end
   integer :: idx
   character(len=256) :: routine_name ! Name of this subroutine
 
@@ -1308,8 +1365,13 @@ subroutine initialize_segment_data(GV, US, OBC, PF, turns, use_temperature)
       segment%field(m)%use_IO = .false.
       segment%field(m)%tr_index = -1
     enddo
-    segment%field(F_T)%tr_index = 1 ! Temperature tracer index is hard-coded.
-    segment%field(F_S)%tr_index = 2 ! Salinity tracer index is hard-coded.
+    !GEM [PR 3] Category: (e) errors when use_temperature = false - only assign T/S tr_index if use_temperature
+    !GEM segment%field(F_T)%tr_index = 1 ! Temperature tracer index is hard-coded.
+    !GEM segment%field(F_S)%tr_index = 2 ! Salinity tracer index is hard-coded.
+    if (use_temperature) then
+      segment%field(F_T)%tr_index = 1 ! Temperature tracer index is hard-coded.
+      segment%field(F_S)%tr_index = 2 ! Salinity tracer index is hard-coded.
+    endif
 
     call segment_determine_required_fields(segment, tides=OBC%add_tide_constituents, &
                                            temp_salt=check_ts_needed)
@@ -1324,7 +1386,23 @@ subroutine initialize_segment_data(GV, US, OBC, PF, turns, use_temperature)
         write(mesg,'("OBC segment ",I0," has an unknown input field: ",a)') n, trim(phys_inputs(m))
         call MOM_error(FATAL, trim(routine_name) // ", " // trim(mesg))
       endif
-      if ((.not. segment%field(idx)%required) .and. &
+      !GEM [PR 2] Category: (d) input parameter related error - avoid false warning for vort/strain fields (added)
+      vort_strain_used = .false.
+      if ((OBC%vorticity_config == OBC_VORTICITY_COMPUTED) .or. &
+          (OBC%strain_config == OBC_STRAIN_COMPUTED)) then
+        if ((segment%is_E_or_W_2 .and. (idx == F_V)) .or. &
+            ((.not. segment%is_E_or_W_2) .and. (idx == F_U))) vort_strain_used = .true.
+      endif
+      if ((OBC%vorticity_config == OBC_VORTICITY_SPECIFIED) .or. &
+          (OBC%strain_config == OBC_STRAIN_SPECIFIED)) then
+        if ((segment%is_E_or_W_2 .and. (idx == F_VX)) .or. &
+            ((.not. segment%is_E_or_W_2) .and. (idx == F_UY))) vort_strain_used = .true.
+      endif
+      !GEM [PR 2] end
+      !GEM [PR 2] Category: (d) input parameter related error - suppress false warning for vort/strain config
+      !GEM if ((.not. segment%field(idx)%required) .and. &
+      !GEM     ((.not. (idx == F_T .or. idx == F_S)) .or. check_ts_needed)) then
+      if ((.not. segment%field(idx)%required) .and. (.not. vort_strain_used) .and. &
           ((.not. (idx == F_T .or. idx == F_S)) .or. check_ts_needed)) then
         write(mesg,'("OBC segment ",I0," has an unnecessary field: ",a)') &
               n, trim(phys_inputs(m))
@@ -1365,6 +1443,28 @@ subroutine initialize_segment_data(GV, US, OBC, PF, turns, use_temperature)
       endif ; enddo
       segment%field(m)%name = rotated_field_name(bgc_input, turns)
       segment%field(m)%tr_index = get_tracer_index(segment, trim(segment%field(m)%name))
+      !GEM [PR 3] Category: (b) bgc, (c) reservoirs - check missing tr_index & sync resrv_lfac (added)
+      nt = segment%field(m)%tr_index
+      if (nt < 0) then
+        write(mesg,'("OBC segment ",I0," BGC tracer not found in segment tracer registry: ",a)') &
+              n, trim(segment%field(m)%name)
+        call MOM_error(FATAL, trim(routine_name) // ", " // trim(mesg))
+      endif
+      if (associated(segment%tr_Reg)) then
+        segment%tr_Reg%Tr(nt)%resrv_lfac_in  = segment%field(m)%resrv_lfac_in
+        segment%tr_Reg%Tr(nt)%resrv_lfac_out = segment%field(m)%resrv_lfac_out
+        segment%tr_Reg%Tr(nt)%I_Lscale_in = &
+            segment%tr_Reg%Tr(nt)%resrv_lfac_in * segment%Tr_InvLscale_in
+        if ((segment%tr_Reg%Tr(nt)%resrv_lfac_in == -1.0) .or. &
+            (segment%tr_Reg%Tr(nt)%I_Lscale_in < 0.0)) &
+          segment%tr_Reg%Tr(nt)%I_Lscale_in = -1.0
+        segment%tr_Reg%Tr(nt)%I_Lscale_out = &
+            segment%tr_Reg%Tr(nt)%resrv_lfac_out * segment%Tr_InvLscale_out
+        if ((segment%tr_Reg%Tr(nt)%resrv_lfac_out == -1.0) .or. &
+            (segment%tr_Reg%Tr(nt)%I_Lscale_out < 0.0)) &
+          segment%tr_Reg%Tr(nt)%I_Lscale_out = -1.0
+      endif
+      !GEM [PR 3] end
       call allocate_segment_field_data(segment%field(m), OBC, segment, US, &
                                        inputdir, filename, varname, suffix, 0.0, turns, GV%ke)
     enddo
@@ -1792,6 +1892,9 @@ subroutine setup_u_point_obc(OBC, G, US, segment_str, l_seg, l_seg_io, PF, reent
     elseif (trim(action_str(a_loop)) == 'ORLANSKI_GRAD') then
       OBC%segment(l_seg)%radiation = .true.
       OBC%segment(l_seg)%radiation_grad = .true.
+      !GEM [PR 2] Category: (d) input parameter related error, (a) obc algo - missing global flag (added)
+      OBC%radiation_BCs_exist_globally = .true.
+      !GEM [PR 2] end
     elseif (trim(action_str(a_loop)) == 'OBLIQUE') then
       OBC%segment(l_seg)%oblique = .true.
       OBC%segment(l_seg)%open = .true.
@@ -1804,6 +1907,9 @@ subroutine setup_u_point_obc(OBC, G, US, segment_str, l_seg, l_seg_io, PF, reent
     elseif (trim(action_str(a_loop)) == 'OBLIQUE_GRAD') then
       OBC%segment(l_seg)%oblique = .true.
       OBC%segment(l_seg)%oblique_grad = .true.
+      !GEM [PR 2] Category: (d) input parameter related error, (a) obc algo - missing global flag (added)
+      OBC%oblique_BCs_exist_globally = .true.
+      !GEM [PR 2] end
     elseif (trim(action_str(a_loop)) == 'NUDGED') then
       OBC%segment(l_seg)%nudged = .true.
       OBC%nudged_u_BCs_exist_globally = .true.
@@ -1812,6 +1918,9 @@ subroutine setup_u_point_obc(OBC, G, US, segment_str, l_seg, l_seg_io, PF, reent
       OBC%nudged_u_BCs_exist_globally = .true.
     elseif (trim(action_str(a_loop)) == 'NUDGED_GRAD') then
       OBC%segment(l_seg)%nudged_grad = .true.
+      !GEM [PR 2] Category: (d) input parameter related error - missing global flag (added)
+      OBC%nudged_u_BCs_exist_globally = .true.
+      !GEM [PR 2] end
     elseif (trim(action_str(a_loop)) == 'GRADIENT') then
       OBC%segment(l_seg)%gradient = .true.
       OBC%segment(l_seg)%open = .true.
@@ -1827,20 +1936,36 @@ subroutine setup_u_point_obc(OBC, G, US, segment_str, l_seg, l_seg_io, PF, reent
       call MOM_error(FATAL, "MOM_open_boundary.F90, setup_u_point_obc: "//&
                      "String '"//trim(action_str(a_loop))//"' not understood.")
     endif
-    if (OBC%segment(l_seg)%nudged .or. OBC%segment(l_seg)%nudged_tan) then
-      write(segment_param_str(1:43),"('OBC_SEGMENT_',i3.3,'_VELOCITY_NUDGING_TIMESCALES')") l_seg_io
-      allocate(tnudge(2))
-      call get_param(PF, mdl, segment_param_str(1:43), tnudge, &
-                     "Timescales in days for nudging along a segment, "//&
-                     "for inflow, then outflow. Setting both to zero should "//&
-                     "behave like SIMPLE obcs for the baroclinic velocities.", &
-                     fail_if_missing=.true., units="days", scale=86400.0*US%s_to_T)
-      OBC%segment(l_seg)%Velocity_nudging_timescale_in = tnudge(1)
-      OBC%segment(l_seg)%Velocity_nudging_timescale_out = tnudge(2)
-      deallocate(tnudge)
-    endif
+    !GEM [PR 2] Category: (d) input parameter related error - nudging timescale read moved outside a_loop
+    !GEM if (OBC%segment(l_seg)%nudged .or. OBC%segment(l_seg)%nudged_tan) then (moved below enddo)
 
   enddo ! a_loop
+
+  !GEM [PR 2] Category: (d) input parameter related error - read once outside a_loop & include nudged_grad
+  !GEM if (OBC%segment(l_seg)%nudged .or. OBC%segment(l_seg)%nudged_tan) then
+  if (OBC%segment(l_seg)%nudged .or. OBC%segment(l_seg)%nudged_tan .or. &
+      OBC%segment(l_seg)%nudged_grad) then
+    write(segment_param_str(1:43),"('OBC_SEGMENT_',i3.3,'_VELOCITY_NUDGING_TIMESCALES')") l_seg_io
+    allocate(tnudge(2))
+    call get_param(PF, mdl, segment_param_str(1:43), tnudge, &
+                   "Timescales in days for nudging along a segment, "//&
+                   "for inflow, then outflow. Setting both to zero should "//&
+                   "behave like SIMPLE obcs for the baroclinic velocities.", &
+                   fail_if_missing=.true., units="days", scale=86400.0*US%s_to_T)
+    OBC%segment(l_seg)%Velocity_nudging_timescale_in = tnudge(1)
+    OBC%segment(l_seg)%Velocity_nudging_timescale_out = tnudge(2)
+    deallocate(tnudge)
+  endif
+
+  !GEM [PR 2] Category: (d) input parameter related error - validate before on_pe early return (added)
+  if (OBC%segment(l_seg)%oblique .and. OBC%segment(l_seg)%radiation) &
+    call MOM_error(FATAL, "MOM_open_boundary.F90, setup_u_point_obc: \n"//&
+         "Orlanski and Oblique OBC options cannot be used together on one segment.")
+  if ((OBC%segment(l_seg)%specified .or. OBC%segment(l_seg)%gradient) .and. &
+      (OBC%segment(l_seg)%radiation .or. OBC%segment(l_seg)%oblique)) &
+    call MOM_error(FATAL, "MOM_open_boundary.F90, setup_u_point_obc: \n"//&
+         "SIMPLE or GRADIENT cannot be combined with ORLANSKI* or OBLIQUE* on one segment.")
+  !GEM [PR 2] end
 
   OBC%segment(l_seg)%is_E_or_W_2 = .true.
 
@@ -1863,9 +1988,10 @@ subroutine setup_u_point_obc(OBC, G, US, segment_str, l_seg, l_seg_io, PF, reent
   OBC%segment(l_seg)%Je_obc = Je_obc
   call allocate_OBC_segment_data(OBC, OBC%segment(l_seg))
 
-  if (OBC%segment(l_seg)%oblique .and.  OBC%segment(l_seg)%radiation) &
-         call MOM_error(FATAL, "MOM_open_boundary.F90, setup_u_point_obc: \n"//&
-         "Orlanski and Oblique OBC options cannot be used together on one segment.")
+  !GEM [PR 2] Category: (d) input parameter related error - moved before on_pe early return above
+  !GEM if (OBC%segment(l_seg)%oblique .and.  OBC%segment(l_seg)%radiation) &
+  !GEM        call MOM_error(FATAL, "MOM_open_boundary.F90, setup_u_point_obc: \n"//&
+  !GEM        "Orlanski and Oblique OBC options cannot be used together on one segment.")
 end subroutine setup_u_point_obc
 
 !> Parse an OBC_SEGMENT_%%% string starting with "J=" and configure placement and type of OBC accordingly
@@ -1923,6 +2049,9 @@ subroutine setup_v_point_obc(OBC, G, US, segment_str, l_seg, l_seg_io, PF, reent
     elseif (trim(action_str(a_loop)) == 'ORLANSKI_GRAD') then
       OBC%segment(l_seg)%radiation = .true.
       OBC%segment(l_seg)%radiation_grad = .true.
+      !GEM [PR 2] Category: (d) input parameter related error, (a) obc algo - missing global flag (added)
+      OBC%radiation_BCs_exist_globally = .true.
+      !GEM [PR 2] end
     elseif (trim(action_str(a_loop)) == 'OBLIQUE') then
       OBC%segment(l_seg)%oblique = .true.
       OBC%segment(l_seg)%open = .true.
@@ -1935,6 +2064,9 @@ subroutine setup_v_point_obc(OBC, G, US, segment_str, l_seg, l_seg_io, PF, reent
     elseif (trim(action_str(a_loop)) == 'OBLIQUE_GRAD') then
       OBC%segment(l_seg)%oblique = .true.
       OBC%segment(l_seg)%oblique_grad = .true.
+      !GEM [PR 2] Category: (d) input parameter related error, (a) obc algo - missing global flag (added)
+      OBC%oblique_BCs_exist_globally = .true.
+      !GEM [PR 2] end
     elseif (trim(action_str(a_loop)) == 'NUDGED') then
       OBC%segment(l_seg)%nudged = .true.
       OBC%nudged_v_BCs_exist_globally = .true.
@@ -1943,6 +2075,9 @@ subroutine setup_v_point_obc(OBC, G, US, segment_str, l_seg, l_seg_io, PF, reent
       OBC%nudged_v_BCs_exist_globally = .true.
     elseif (trim(action_str(a_loop)) == 'NUDGED_GRAD') then
       OBC%segment(l_seg)%nudged_grad = .true.
+      !GEM [PR 2] Category: (d) input parameter related error - missing global flag (added)
+      OBC%nudged_v_BCs_exist_globally = .true.
+      !GEM [PR 2] end
     elseif (trim(action_str(a_loop)) == 'GRADIENT') then
       OBC%segment(l_seg)%gradient = .true.
       OBC%segment(l_seg)%open = .true.
@@ -1958,20 +2093,36 @@ subroutine setup_v_point_obc(OBC, G, US, segment_str, l_seg, l_seg_io, PF, reent
       call MOM_error(FATAL, "MOM_open_boundary.F90, setup_v_point_obc: "//&
                      "String '"//trim(action_str(a_loop))//"' not understood.")
     endif
-    if (OBC%segment(l_seg)%nudged .or. OBC%segment(l_seg)%nudged_tan) then
-      write(segment_param_str(1:43),"('OBC_SEGMENT_',i3.3,'_VELOCITY_NUDGING_TIMESCALES')") l_seg_io
-      allocate(tnudge(2))
-      call get_param(PF, mdl, segment_param_str(1:43), tnudge, &
-                     "Timescales in days for nudging along a segment, "//&
-                     "for inflow, then outflow. Setting both to zero should "//&
-                     "behave like SIMPLE obcs for the baroclinic velocities.", &
-                     fail_if_missing=.true., units="days", scale=86400.0*US%s_to_T)
-      OBC%segment(l_seg)%Velocity_nudging_timescale_in = tnudge(1)
-      OBC%segment(l_seg)%Velocity_nudging_timescale_out = tnudge(2)
-      deallocate(tnudge)
-    endif
+    !GEM [PR 2] Category: (d) input parameter related error - nudging timescale read moved outside a_loop
+    !GEM if (OBC%segment(l_seg)%nudged .or. OBC%segment(l_seg)%nudged_tan) then (moved below enddo)
 
   enddo ! a_loop
+
+  !GEM [PR 2] Category: (d) input parameter related error - read once outside a_loop & include nudged_grad
+  !GEM if (OBC%segment(l_seg)%nudged .or. OBC%segment(l_seg)%nudged_tan) then
+  if (OBC%segment(l_seg)%nudged .or. OBC%segment(l_seg)%nudged_tan .or. &
+      OBC%segment(l_seg)%nudged_grad) then
+    write(segment_param_str(1:43),"('OBC_SEGMENT_',i3.3,'_VELOCITY_NUDGING_TIMESCALES')") l_seg_io
+    allocate(tnudge(2))
+    call get_param(PF, mdl, segment_param_str(1:43), tnudge, &
+                   "Timescales in days for nudging along a segment, "//&
+                   "for inflow, then outflow. Setting both to zero should "//&
+                   "behave like SIMPLE obcs for the baroclinic velocities.", &
+                   fail_if_missing=.true., units="days", scale=86400.0*US%s_to_T)
+    OBC%segment(l_seg)%Velocity_nudging_timescale_in = tnudge(1)
+    OBC%segment(l_seg)%Velocity_nudging_timescale_out = tnudge(2)
+    deallocate(tnudge)
+  endif
+
+  !GEM [PR 2] Category: (d) input parameter related error - validate before on_pe early return (added)
+  if (OBC%segment(l_seg)%oblique .and. OBC%segment(l_seg)%radiation) &
+    call MOM_error(FATAL, "MOM_open_boundary.F90, setup_v_point_obc: \n"//&
+         "Orlanski and Oblique OBC options cannot be used together on one segment.")
+  if ((OBC%segment(l_seg)%specified .or. OBC%segment(l_seg)%gradient) .and. &
+      (OBC%segment(l_seg)%radiation .or. OBC%segment(l_seg)%oblique)) &
+    call MOM_error(FATAL, "MOM_open_boundary.F90, setup_v_point_obc: \n"//&
+         "SIMPLE or GRADIENT cannot be combined with ORLANSKI* or OBLIQUE* on one segment.")
+  !GEM [PR 2] end
 
   if (J_obc<=G%HI%JsdB+1 .or. J_obc>=G%HI%JedB-1) return ! Boundary is not on tile
   if (Ie_obc<=G%HI%IsdB .or. Is_obc>=G%HI%IedB) return ! Segment is not on tile
@@ -1992,9 +2143,10 @@ subroutine setup_v_point_obc(OBC, G, US, segment_str, l_seg, l_seg_io, PF, reent
   OBC%segment(l_seg)%Je_obc = J_obc
   call allocate_OBC_segment_data(OBC, OBC%segment(l_seg))
 
-  if (OBC%segment(l_seg)%oblique .and.  OBC%segment(l_seg)%radiation) &
-         call MOM_error(FATAL, "MOM_open_boundary.F90, setup_v_point_obc: \n"//&
-         "Orlanski and Oblique OBC options cannot be used together on one segment.")
+  !GEM [PR 2] Category: (d) input parameter related error - moved before on_pe early return above
+  !GEM if (OBC%segment(l_seg)%oblique .and.  OBC%segment(l_seg)%radiation) &
+  !GEM        call MOM_error(FATAL, "MOM_open_boundary.F90, setup_v_point_obc: \n"//&
+  !GEM        "Orlanski and Oblique OBC options cannot be used together on one segment.")
 
 end subroutine setup_v_point_obc
 
@@ -2104,16 +2256,22 @@ subroutine parse_segment_str(ni_global, nj_global, segment_str, l, m, n, action_
                                 "Parsed string was empty!")
     if (len_trim(string)==1 .and. string(1:1)=='N') then
       interpret_int_expr = imax
+    !GEM [PR 2] Category: (d) input parameter related error - handle invalid N-expr and EOF safely
     elseif (string(1:1)=='N') then
       if (string(2:2)=='+') then
-        read(string(3:slen),*,err=911) interpret_int_expr
+        !GEM read(string(3:slen),*,err=911) interpret_int_expr
+        read(string(3:slen), *, err=911, end=911) interpret_int_expr
         interpret_int_expr = imax + interpret_int_expr
       elseif (string(2:2)=='-') then
-        read(string(3:slen),*,err=911) interpret_int_expr
+        !GEM read(string(3:slen),*,err=911) interpret_int_expr
+        read(string(3:slen), *, err=911, end=911) interpret_int_expr
         interpret_int_expr = imax - interpret_int_expr
+      else
+        goto 911
       endif
     else
-      read(string(1:slen),*,err=911) interpret_int_expr
+      !GEM read(string(1:slen),*,err=911) interpret_int_expr
+      read(string(1:slen), *, err=911, end=911) interpret_int_expr
     endif
     return
     911 call MOM_error(FATAL, "MOM_open_boundary.F90, parse_segment_str: "//&
@@ -2173,7 +2331,9 @@ subroutine parse_segment_data_str(segment_str, idx, var, value, filename, fieldn
                                                 !! units but without the internal rescaling [various units]
 
   ! Local variables
-  character(len=128) :: word1, word2, word3, method
+  !GEM [PR 2] Category: (d) input parameter related error - widen buffers, fix substring OOB & validation
+  !GEM character(len=128) :: word1, word2, word3, method
+  character(len=512) :: word1, word2, word3, method
   integer :: lword
 
   ! Process first word which will start with the fieldname
@@ -2184,21 +2344,32 @@ subroutine parse_segment_data_str(segment_str, idx, var, value, filename, fieldn
   if (trim(word2) == trim(var)) then
     method = trim(extract_word(word1, '=', 2))
     lword = len_trim(method)
-    if (method(lword-3:lword) == 'file') then
+    !GEM if (method(lword-3:lword) == 'file') then
+    if (lword >= 4 .and. method(max(1,lword-3):max(1,lword)) == 'file') then
       ! raise an error id filename/fieldname not in argument list
       word1 = extract_word(word3, ':', 2)
       filename = extract_word(word1, '(', 1)
       fieldname = extract_word(word1, '(', 2)
       lword = len_trim(fieldname)
+      !GEM fieldname = fieldname(1:lword-1)  ! remove trailing parenth
+      if (lword < 2) goto 987
+      if (fieldname(lword:lword) /= ')') goto 987
       fieldname = fieldname(1:lword-1)  ! remove trailing parenth
-      value = -999.
-    elseif (method(lword-4:lword) == 'value') then
+      !GEM value = -999.
+      if (present(value)) value = -999.
+    !GEM elseif (method(lword-4:lword) == 'value') then
+    elseif (lword >= 5 .and. method(max(1,lword-4):max(1,lword)) == 'value') then
       filename = 'none'
       fieldname = 'none'
       word1 = extract_word(word3, ':', 2)
       lword = len_trim(word1)
-      read(word1(1:lword), *, end=986, err=987) value
+      !GEM read(word1(1:lword), *, end=986, err=987) value
+      if (present(value)) read(word1(1:lword), *, end=986, err=987) value
+    else
+      goto 987
     endif
+  else
+    goto 987
   endif
 
   return
@@ -2240,25 +2411,31 @@ subroutine parse_for_tracer_reservoirs(OBC, PF, use_temperature)
     if (num_fields == 0) cycle
 
     ! At this point, just search for TEMP and SALT as tracers 1 and 2.
-    do m=1,num_fields
-      call parse_segment_data_str(trim(segstr), m, trim(fields(m)), value, filename, fieldname)
-      if (trim(filename) /= 'none') then
-        if (fields(m) == 'TEMP') then
-          if (segment%is_E_or_W_2) then
-            OBC%tracer_x_reservoirs_used(1) = .true.
-          else
-            OBC%tracer_y_reservoirs_used(1) = .true.
+    !GEM [PR 3] Category: (e) errors when use_temperature = false - guard T/S slots by use_temperature (added)
+    if (use_temperature) then
+    !GEM [PR 3] end
+      do m=1,num_fields
+        call parse_segment_data_str(trim(segstr), m, trim(fields(m)), value, filename, fieldname)
+        if (trim(filename) /= 'none') then
+          if (fields(m) == 'TEMP') then
+            if (segment%is_E_or_W_2) then
+              OBC%tracer_x_reservoirs_used(1) = .true.
+            else
+              OBC%tracer_y_reservoirs_used(1) = .true.
+            endif
+          endif
+          if (fields(m) == 'SALT') then
+            if (segment%is_E_or_W_2) then
+              OBC%tracer_x_reservoirs_used(2) = .true.
+            else
+              OBC%tracer_y_reservoirs_used(2) = .true.
+            endif
           endif
         endif
-        if (fields(m) == 'SALT') then
-          if (segment%is_E_or_W_2) then
-            OBC%tracer_x_reservoirs_used(2) = .true.
-          else
-            OBC%tracer_y_reservoirs_used(2) = .true.
-          endif
-        endif
-      endif
-    enddo
+      enddo
+    !GEM [PR 3] Category: (e) errors when use_temperature = false - end use_temperature guard (added)
+    endif
+    !GEM [PR 3] end
     ! Alternately, set first two to true if use_temperature is true
     if (use_temperature) then
       if (segment%is_E_or_W_2) then
@@ -2275,15 +2452,19 @@ subroutine parse_for_tracer_reservoirs(OBC, PF, use_temperature)
     !So we need to start from reservoir index for non-native tracers from 3, hence na=2 below.
     !num_fields is the number of vars in segstr (6 of them now,   U,V,SSH,TEMP,SALT,dye)
     !but OBC%tracer_x_reservoirs_used is allocated to size Reg%ntr, which is the total number of tracers
-    na = 2 ! Number of native MOM6 tracers (T&S) with reservoirs
+    !GEM [PR 3] Category: (e) errors when use_temperature = false, (b) bgc, (c) reservoirs - na=2 OOB if no T/S
+    !GEM na = 2 ! Number of native MOM6 tracers (T&S) with reservoirs
+    na = 0 ; if (use_temperature) na = 2 ! Number of native MOM6 tracers (T&S) with reservoirs
     do m=1,OBC%num_obgc_tracers
        !This logic assumes all external tarcers need a reservoir
        !The segments for tracers are not initialized yet (that happens later in initialize_segment_data())
        !so we cannot query to determine if this tracer needs a reservoir.
       if (segment%is_E_or_W_2) then
-        OBC%tracer_x_reservoirs_used(m+na) = .true.
+        !GEM OBC%tracer_x_reservoirs_used(m+na) = .true.
+        if (m+na <= size(OBC%tracer_x_reservoirs_used)) OBC%tracer_x_reservoirs_used(m+na) = .true.
       else
-        OBC%tracer_y_reservoirs_used(m+na) = .true.
+        !GEM OBC%tracer_y_reservoirs_used(m+na) = .true.
+        if (m+na <= size(OBC%tracer_y_reservoirs_used)) OBC%tracer_y_reservoirs_used(m+na) = .true.
       endif
     enddo
   enddo
@@ -2347,15 +2528,30 @@ logical function open_boundary_query(OBC, apply_open_OBC, apply_specified_OBC, a
   logical, optional,    intent(in) :: needs_ext_seg_data  !< Returns True if external segment data needed
   open_boundary_query = .false.
   if (.not. associated(OBC)) return
-  if (present(apply_open_OBC)) open_boundary_query = OBC%open_u_BCs_exist_globally .or. &
-                                                     OBC%open_v_BCs_exist_globally
-  if (present(apply_specified_OBC)) open_boundary_query = OBC%specified_u_BCs_exist_globally .or. &
-                                                          OBC%specified_v_BCs_exist_globally
-  if (present(apply_Flather_OBC)) open_boundary_query = OBC%Flather_u_BCs_exist_globally .or. &
-                                                        OBC%Flather_v_BCs_exist_globally
-  if (present(apply_nudged_OBC)) open_boundary_query = OBC%nudged_u_BCs_exist_globally .or. &
-                                                       OBC%nudged_v_BCs_exist_globally
-  if (present(needs_ext_seg_data)) open_boundary_query = OBC%any_needs_IO_for_data
+!GEM [PR 6] Category: (a) obc algo - respect logical arg values and OR multiple queried flags
+!GEM if (present(apply_open_OBC)) open_boundary_query = OBC%open_u_BCs_exist_globally .or. &
+!GEM                                                    OBC%open_v_BCs_exist_globally
+!GEM if (present(apply_specified_OBC)) open_boundary_query = OBC%specified_u_BCs_exist_globally .or. &
+!GEM                                                         OBC%specified_v_BCs_exist_globally
+!GEM if (present(apply_Flather_OBC)) open_boundary_query = OBC%Flather_u_BCs_exist_globally .or. &
+!GEM                                                       OBC%Flather_v_BCs_exist_globally
+!GEM if (present(apply_nudged_OBC)) open_boundary_query = OBC%nudged_u_BCs_exist_globally .or. &
+!GEM                                                      OBC%nudged_v_BCs_exist_globally
+!GEM if (present(needs_ext_seg_data)) open_boundary_query = OBC%any_needs_IO_for_data
+  if (present(apply_open_OBC)) then ; if (apply_open_OBC) &
+    open_boundary_query = open_boundary_query .or. OBC%open_u_BCs_exist_globally .or. &
+                          OBC%open_v_BCs_exist_globally ; endif
+  if (present(apply_specified_OBC)) then ; if (apply_specified_OBC) &
+    open_boundary_query = open_boundary_query .or. OBC%specified_u_BCs_exist_globally .or. &
+                          OBC%specified_v_BCs_exist_globally ; endif
+  if (present(apply_Flather_OBC)) then ; if (apply_Flather_OBC) &
+    open_boundary_query = open_boundary_query .or. OBC%Flather_u_BCs_exist_globally .or. &
+                          OBC%Flather_v_BCs_exist_globally ; endif
+  if (present(apply_nudged_OBC)) then ; if (apply_nudged_OBC) &
+    open_boundary_query = open_boundary_query .or. OBC%nudged_u_BCs_exist_globally .or. &
+                          OBC%nudged_v_BCs_exist_globally ; endif
+  if (present(needs_ext_seg_data)) then ; if (needs_ext_seg_data) &
+    open_boundary_query = open_boundary_query .or. OBC%any_needs_IO_for_data ; endif
 
 end function open_boundary_query
 
@@ -2363,6 +2559,9 @@ end function open_boundary_query
 subroutine open_boundary_dealloc(OBC)
   type(ocean_OBC_type), pointer :: OBC !< Open boundary control structure
   type(OBC_segment_type), pointer :: segment => NULL()
+  !GEM [PR 6] Category: (a) obc algo, (b) bgc - pointers for deallocating obgc_segments_props list (added)
+  type(external_tracers_segments_props), pointer :: node => NULL(), next_node => NULL()
+  !GEM [PR 6] end
   integer :: n
 
   if (.not. associated(OBC)) return
@@ -2386,8 +2585,26 @@ subroutine open_boundary_dealloc(OBC)
   if (allocated(OBC%tres_y)) deallocate(OBC%tres_y)
   if (allocated(OBC%h_res_x)) deallocate(OBC%h_res_x)
   if (allocated(OBC%h_res_y)) deallocate(OBC%h_res_y)
-  if (associated(OBC%remap_z_CS)) deallocate(OBC%remap_z_CS)
-  if (associated(OBC%remap_h_CS)) deallocate(OBC%remap_h_CS)
+  !GEM [PR 6] Category: (a) obc algo - call end_remapping before deallocating remap_z_CS/remap_h_CS
+  !GEM if (associated(OBC%remap_z_CS)) deallocate(OBC%remap_z_CS)
+  !GEM if (associated(OBC%remap_h_CS)) deallocate(OBC%remap_h_CS)
+  if (associated(OBC%remap_z_CS)) then
+    call end_remapping(OBC%remap_z_CS)
+    deallocate(OBC%remap_z_CS)
+  endif
+  if (associated(OBC%remap_h_CS)) then
+    call end_remapping(OBC%remap_h_CS)
+    deallocate(OBC%remap_h_CS)
+  endif
+  !GEM [PR 6] Category: (a) obc algo, (b) bgc - deallocate obgc_segments_props linked list (added)
+  node => OBC%obgc_segments_props
+  do while (associated(node))
+    next_node => node%next
+    deallocate(node)
+    node => next_node
+  enddo
+  nullify(OBC%obgc_segments_props)
+  !GEM [PR 6] end
   deallocate(OBC)
 end subroutine open_boundary_dealloc
 
@@ -2464,7 +2681,9 @@ subroutine open_boundary_impose_land_mask(OBC, G, areaCu, areaCv, US)
       ! Also, mask all points outside.
       I=segment%HI%IsdB
       do j=segment%HI%jsd,segment%HI%jed
-        if (G%mask2dCu(I,j) == 0) OBC%segnum_u(I,j) = 0
+        !GEM [PR 6] Category: (a) obc algo - compare real mask2dCu against 0.0
+        !GEM if (G%mask2dCu(I,j) == 0) OBC%segnum_u(I,j) = 0
+        if (G%mask2dCu(I,j) == 0.0) OBC%segnum_u(I,j) = 0
         if (segment%direction == OBC_DIRECTION_W) then
           G%mask2dT(i,j) = 0.0
         else
@@ -2473,7 +2692,9 @@ subroutine open_boundary_impose_land_mask(OBC, G, areaCu, areaCv, US)
       enddo
       do J=segment%HI%JsdB+1,segment%HI%JedB-1
         if (segment%direction == OBC_DIRECTION_W) then
-          G%mask2dCv(i,J) = 0 ; G%OBCmaskCv(i,J) = 0.0 ; G%IdyCv_OBCmask(i,J) = 0.0
+          !GEM [PR 6] Category: (a) obc algo - assign real 0.0 to mask2dCv
+          !GEM G%mask2dCv(i,J) = 0 ; G%OBCmaskCv(i,J) = 0.0 ; G%IdyCv_OBCmask(i,J) = 0.0
+          G%mask2dCv(i,J) = 0.0 ; G%OBCmaskCv(i,J) = 0.0 ; G%IdyCv_OBCmask(i,J) = 0.0
         else
           G%mask2dCv(i+1,J) = 0.0 ; G%OBCmaskCv(i+1,J) = 0.0 ; G%IdyCv_OBCmask(i+1,J) = 0.0
         endif
@@ -2482,7 +2703,9 @@ subroutine open_boundary_impose_land_mask(OBC, G, areaCu, areaCv, US)
       ! Sweep along v-segments and delete the OBC for blocked points.
       J=segment%HI%JsdB
       do i=segment%HI%isd,segment%HI%ied
-        if (G%mask2dCv(i,J) == 0) OBC%segnum_v(i,J) = 0
+        !GEM [PR 6] Category: (a) obc algo - compare real mask2dCv against 0.0
+        !GEM if (G%mask2dCv(i,J) == 0) OBC%segnum_v(i,J) = 0
+        if (G%mask2dCv(i,J) == 0.0) OBC%segnum_v(i,J) = 0
         if (segment%direction == OBC_DIRECTION_S) then
           G%mask2dT(i,j) = 0.0
         else
@@ -2524,20 +2747,38 @@ subroutine open_boundary_impose_land_mask(OBC, G, areaCu, areaCv, US)
       ! Sweep along u-segments and for %specified BC points reset the u-point area which was masked out
       I=segment%HI%IsdB
       do j=segment%HI%jsd,segment%HI%jed
-        if (segment%direction == OBC_DIRECTION_E) then
-          areaCu(I,j) = G%areaT(i,j)   ! Both of these are in [L2 ~> m2]
-        else   ! West
-          areaCu(I,j) = G%areaT(i+1,j) ! Both of these are in [L2 ~> m2]
+        !GEM [PR 6] Category: (a) obc algo - only reset areaCu on wet points and update IareaCu
+        !GEM if (segment%direction == OBC_DIRECTION_E) then
+        !GEM   areaCu(I,j) = G%areaT(i,j)   ! Both of these are in [L2 ~> m2]
+        !GEM else   ! West
+        !GEM   areaCu(I,j) = G%areaT(i+1,j) ! Both of these are in [L2 ~> m2]
+        !GEM endif
+        if (G%mask2dCu(I,j) > 0.0) then
+          if (segment%direction == OBC_DIRECTION_E) then
+            areaCu(I,j) = G%areaT(i,j)   ! Both of these are in [L2 ~> m2]
+          else   ! West
+            areaCu(I,j) = G%areaT(i+1,j) ! Both of these are in [L2 ~> m2]
+          endif
+          if (areaCu(I,j) > 0.0) G%IareaCu(I,j) = 1.0 / areaCu(I,j)
         endif
       enddo
     else
       ! Sweep along v-segments and for %specified BC points reset the v-point area which was masked out
       J=segment%HI%JsdB
       do i=segment%HI%isd,segment%HI%ied
-        if (segment%direction == OBC_DIRECTION_S) then
-          areaCv(i,J) = G%areaT(i,j+1) ! Both of these are in [L2 ~> m2]
-        else      ! North
-          areaCv(i,J) = G%areaT(i,j)   ! Both of these are in [L2 ~> m2]
+        !GEM [PR 6] Category: (a) obc algo - only reset areaCv on wet points and update IareaCv
+        !GEM if (segment%direction == OBC_DIRECTION_S) then
+        !GEM   areaCv(i,J) = G%areaT(i,j+1) ! Both of these are in [L2 ~> m2]
+        !GEM else      ! North
+        !GEM   areaCv(i,J) = G%areaT(i,j)   ! Both of these are in [L2 ~> m2]
+        !GEM endif
+        if (G%mask2dCv(i,J) > 0.0) then
+          if (segment%direction == OBC_DIRECTION_S) then
+            areaCv(i,J) = G%areaT(i,j+1) ! Both of these are in [L2 ~> m2]
+          else      ! North
+            areaCv(i,J) = G%areaT(i,j)   ! Both of these are in [L2 ~> m2]
+          endif
+          if (areaCv(i,J) > 0.0) G%IareaCv(i,J) = 1.0 / areaCv(i,J)
         endif
       enddo
     endif
@@ -2796,14 +3037,28 @@ subroutine copy_OBC_tracer_reservoirs(OBC)
     if (.not. (segment%on_pe .and. associated(segment%tr_Reg))) cycle
     if (segment%is_E_or_W .and. allocated(OBC%tres_x)) then ! EW segment
       I = segment%HI%IsdB ; js = segment%HI%jsd ; je = segment%HI%jed
-      do m=1, segment%tr_Reg%ntseg ; do k=1,nz ; do j=js,je
-        segment%tr_Reg%Tr(m)%tres(I,j,k) = segment%tr_Reg%Tr(m)%scale * OBC%tres_x(I,j,k,m)
-      enddo ; enddo ; enddo
+      !GEM [PR 4] Category: (c) reservoirs - do not overwrite non-reservoir/OBC_scalar tracers with 0
+      !GEM do m=1, segment%tr_Reg%ntseg ; do k=1,nz ; do j=js,je
+      !GEM   segment%tr_Reg%Tr(m)%tres(I,j,k) = segment%tr_Reg%Tr(m)%scale * OBC%tres_x(I,j,k,m)
+      !GEM enddo ; enddo ; enddo
+      do m=1, min(segment%tr_Reg%ntseg, OBC%ntr)
+        if (.not. OBC%tracer_x_reservoirs_used(m)) cycle
+        do k=1,nz ; do j=js,je
+          segment%tr_Reg%Tr(m)%tres(I,j,k) = segment%tr_Reg%Tr(m)%scale * OBC%tres_x(I,j,k,m)
+        enddo ; enddo
+      enddo
     elseif (segment%is_N_or_S .and. allocated(OBC%tres_y)) then ! NS segment
       J = segment%HI%JsdB ; is = segment%HI%isd ; ie = segment%HI%ied
-      do m=1, segment%tr_Reg%ntseg ; do k=1,nz ; do i=is,ie
-        segment%tr_Reg%Tr(m)%tres(i,J,k) = segment%tr_Reg%Tr(m)%scale * OBC%tres_y(i,J,k,m)
-      enddo ; enddo ; enddo
+      !GEM [PR 4] Category: (c) reservoirs - do not overwrite non-reservoir/OBC_scalar tracers with 0
+      !GEM do m=1, segment%tr_Reg%ntseg ; do k=1,nz ; do i=is,ie
+      !GEM   segment%tr_Reg%Tr(m)%tres(i,J,k) = segment%tr_Reg%Tr(m)%scale * OBC%tres_y(i,J,k,m)
+      !GEM enddo ; enddo ; enddo
+      do m=1, min(segment%tr_Reg%ntseg, OBC%ntr)
+        if (.not. OBC%tracer_y_reservoirs_used(m)) cycle
+        do k=1,nz ; do i=is,ie
+          segment%tr_Reg%Tr(m)%tres(i,J,k) = segment%tr_Reg%Tr(m)%scale * OBC%tres_y(i,J,k,m)
+        enddo ; enddo
+      enddo
     endif
   enddo ! end segment loop
 end subroutine copy_OBC_tracer_reservoirs
@@ -2906,7 +3161,10 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
 
   if (.not.associated(OBC)) return
 
-  if (.not.(OBC%open_u_BCs_exist_globally .or. OBC%open_v_BCs_exist_globally)) &
+  !GEM [PR 2] Category: (a) obc algo, (d) input parameter related error - allow radiation_*/oblique_* alone
+  !GEM if (.not.(OBC%open_u_BCs_exist_globally .or. OBC%open_v_BCs_exist_globally)) &
+  if (.not.(OBC%open_u_BCs_exist_globally .or. OBC%open_v_BCs_exist_globally .or. &
+            OBC%radiation_BCs_exist_globally .or. OBC%oblique_BCs_exist_globally)) &
     return
 
   if (OBC%debug) call chksum_OBC_segments(OBC, G, GV, US, OBC%nk_OBC_debug)
@@ -2918,10 +3176,14 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
   do n=1,OBC%number_of_segments
     segment => OBC%segment(n)
     if (.not. segment%on_pe) cycle
-    if (segment%oblique) call gradient_at_q_points(G, GV, segment, u_new(:,:,:), v_new(:,:,:))
+    !GEM [PR 1] Category: (a) obc algo - gradient_at_q_points called before halo bounds check (OOB in oblique_grad)
+    !GEM if (segment%oblique) call gradient_at_q_points(G, GV, segment, u_new(:,:,:), v_new(:,:,:))
     if (segment%direction == OBC_DIRECTION_E) then
       I=segment%HI%IsdB
       if (I<G%HI%IscB) cycle
+      !GEM [PR 1] Category: (a) obc algo - call gradient_at_q_points after bounds check (added)
+      if (segment%oblique) call gradient_at_q_points(G, GV, segment, u_new(:,:,:), v_new(:,:,:))
+      !GEM [PR 1] end
       do k=1,nz ;  do j=segment%HI%jsd,segment%HI%jed
         if (segment%radiation) then
           dhdt = (u_old(I-1,j,k) - u_new(I-1,j,k)) !old-new
@@ -2999,6 +3261,8 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
         I=segment%HI%IsdB
         allocate(rx_tang_rad(segment%HI%IsdB:segment%HI%IedB,segment%HI%JsdB:segment%HI%JedB,nz))
         do k=1,nz
+          !GEM [PR 1] Note (a) obc algo - known issue left for future physics PR: gamma_uv < 1 uses normal
+          !GEM phase speed while gamma_uv >= 1 recomputes phase speed from tangential velocity (all 4 directions).
           if (gamma_u < 1.0) then
             rx_tang_rad(I,segment%HI%JsdB,k) = segment%rx_norm_rad(I,segment%HI%jsd,k)
             rx_tang_rad(I,segment%HI%JedB,k) = segment%rx_norm_rad(I,segment%HI%jed,k)
@@ -3130,9 +3394,11 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
           enddo ; enddo
         endif
         if (segment%oblique_grad) then
-          Js_obc = max(segment%HI%JsdB,G%jsd+1)
-          Je_obc = min(segment%HI%JedB,G%jed-1)
-          do k=1,nz ;  do J=segment%HI%JsdB+1,segment%HI%JedB-1
+          !GEM [PR 1] Category: (a) obc algo - unused Js_obc/Je_obc and skipped endpoints JsdB, JedB
+          !GEM Js_obc = max(segment%HI%JsdB,G%jsd+1)
+          !GEM Je_obc = min(segment%HI%JedB,G%jed-1)
+          !GEM do k=1,nz ;  do J=segment%HI%JsdB+1,segment%HI%JedB-1
+          do k=1,nz ; do J=segment%HI%JsdB,segment%HI%JedB
             rx_avg = rx_tang_obl(I,J,k)
             ry_avg = ry_tang_obl(I,J,k)
             cff_avg = cff_tangential(I,J,k)
@@ -3166,6 +3432,9 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
     if (segment%direction == OBC_DIRECTION_W) then
       I=segment%HI%IsdB
       if (I>G%HI%IecB) cycle
+      !GEM [PR 1] Category: (a) obc algo - call gradient_at_q_points after bounds check (added)
+      if (segment%oblique) call gradient_at_q_points(G, GV, segment, u_new(:,:,:), v_new(:,:,:))
+      !GEM [PR 1] end
       do k=1,nz ; do j=segment%HI%jsd,segment%HI%jed
         if (segment%radiation) then
           dhdt = (u_old(I+1,j,k) - u_new(I+1,j,k)) !old-new
@@ -3375,9 +3644,11 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
           enddo ; enddo
         endif
         if (segment%oblique_grad) then
-          Js_obc = max(segment%HI%JsdB,G%jsd+1)
-          Je_obc = min(segment%HI%JedB,G%jed-1)
-          do k=1,nz ;  do J=segment%HI%JsdB+1,segment%HI%JedB-1
+          !GEM [PR 1] Category: (a) obc algo - unused Js_obc/Je_obc and skipped endpoints JsdB, JedB
+          !GEM Js_obc = max(segment%HI%JsdB,G%jsd+1)
+          !GEM Je_obc = min(segment%HI%JedB,G%jed-1)
+          !GEM do k=1,nz ;  do J=segment%HI%JsdB+1,segment%HI%JedB-1
+          do k=1,nz ; do J=segment%HI%JsdB,segment%HI%JedB
             rx_avg = rx_tang_obl(I,J,k)
             ry_avg = ry_tang_obl(I,J,k)
             cff_avg = cff_tangential(I,J,k)
@@ -3411,6 +3682,9 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
     if (segment%direction == OBC_DIRECTION_N) then
       J=segment%HI%JsdB
       if (J<G%HI%JscB) cycle
+      !GEM [PR 1] Category: (a) obc algo - call gradient_at_q_points after bounds check (added)
+      if (segment%oblique) call gradient_at_q_points(G, GV, segment, u_new(:,:,:), v_new(:,:,:))
+      !GEM [PR 1] end
       do k=1,nz ;  do i=segment%HI%isd,segment%HI%ied
         if (segment%radiation) then
           dhdt = (v_old(i,J-1,k) - v_new(i,J-1,k)) !old-new
@@ -3496,10 +3770,14 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
             enddo
           else
             do I=segment%HI%IsdB,segment%HI%IedB
-              dhdt = u_old(I,j-1,k)-u_new(I,j-1,k)   !old-new
-              dhdy = u_new(I,j-1,k)-u_new(I,j-2,k) !in new time backward sashay for I-1
+              !GEM [PR 1] Category: (a) obc algo - off-by-one j index and rx_max on northern tangential radiation
+              !GEM dhdt = u_old(I,j-1,k)-u_new(I,j-1,k)   !old-new
+              !GEM dhdy = u_new(I,j-1,k)-u_new(I,j-2,k) !in new time backward sashay for I-1
+              dhdt = u_old(I,j,k) - u_new(I,j,k)   ! old-new
+              dhdy = u_new(I,j,k) - u_new(I,j-1,k) ! in new time backward difference for j
               ry_tang_rad(I,J,k) = 0.0
-              if (dhdt*dhdy > 0.0) ry_tang_rad(I,J,k) = min( (dhdt/dhdy), rx_max) ! outward phase speed
+              !GEM if (dhdt*dhdy > 0.0) ry_tang_rad(I,J,k) = min( (dhdt/dhdy), rx_max) ! outward phase speed
+              if (dhdt*dhdy > 0.0) ry_tang_rad(I,J,k) = min( (dhdt/dhdy), ry_max) ! outward phase speed
             enddo
           endif
         enddo
@@ -3619,9 +3897,11 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
           enddo ; enddo
         endif
         if (segment%oblique_grad) then
-          Is_obc = max(segment%HI%IsdB,G%isd+1)
-          Ie_obc = min(segment%HI%IedB,G%ied-1)
-          do k=1,nz ;  do I=segment%HI%IsdB+1,segment%HI%IedB-1
+          !GEM [PR 1] Category: (a) obc algo - unused Is_obc/Ie_obc and skipped endpoints IsdB, IedB
+          !GEM Is_obc = max(segment%HI%IsdB,G%isd+1)
+          !GEM Ie_obc = min(segment%HI%IedB,G%ied-1)
+          !GEM do k=1,nz ;  do I=segment%HI%IsdB+1,segment%HI%IedB-1
+          do k=1,nz ; do I=segment%HI%IsdB,segment%HI%IedB
             rx_avg = rx_tang_obl(I,J,k)
             ry_avg = ry_tang_obl(I,J,k)
             cff_avg = cff_tangential(I,J,k)
@@ -3655,6 +3935,9 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
     if (segment%direction == OBC_DIRECTION_S) then
       J=segment%HI%JsdB
       if (J>G%HI%JecB) cycle
+      !GEM [PR 1] Category: (a) obc algo - call gradient_at_q_points after bounds check (added)
+      if (segment%oblique) call gradient_at_q_points(G, GV, segment, u_new(:,:,:), v_new(:,:,:))
+      !GEM [PR 1] end
       do k=1,nz ;  do i=segment%HI%isd,segment%HI%ied
         if (segment%radiation) then
           dhdt = (v_old(i,J+1,k) - v_new(i,J+1,k)) !old-new
@@ -3744,7 +4027,9 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
               dhdt = u_old(I,j+1,k)-u_new(I,j+1,k)   !old-new
               dhdy = u_new(I,j+1,k)-u_new(I,j+2,k) !in new time backward sashay for I-1
               ry_tang_rad(I,J,k) = 0.0
-              if (dhdt*dhdy > 0.0) ry_tang_rad(I,J,k) = min( (dhdt/dhdy), rx_max) ! outward phase speed
+              !GEM [PR 1] Category: (a) obc algo - rx_max used instead of ry_max on southern tangential radiation
+              !GEM if (dhdt*dhdy > 0.0) ry_tang_rad(I,J,k) = min( (dhdt/dhdy), rx_max) ! outward phase speed
+              if (dhdt*dhdy > 0.0) ry_tang_rad(I,J,k) = min( (dhdt/dhdy), ry_max) ! outward phase speed
             enddo
           endif
         enddo
@@ -3864,9 +4149,11 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
           enddo ; enddo
         endif
         if (segment%oblique_grad) then
-          Is_obc = max(segment%HI%IsdB,G%isd+1)
-          Ie_obc = min(segment%HI%IedB,G%ied-1)
-          do k=1,nz ;  do I=segment%HI%IsdB+1,segment%HI%IedB-1
+          !GEM [PR 1] Category: (a) obc algo - unused Is_obc/Ie_obc and skipped endpoints IsdB, IedB
+          !GEM Is_obc = max(segment%HI%IsdB,G%isd+1)
+          !GEM Ie_obc = min(segment%HI%IedB,G%ied-1)
+          !GEM do k=1,nz ;  do I=segment%HI%IsdB+1,segment%HI%IedB-1
+          do k=1,nz ; do I=segment%HI%IsdB,segment%HI%IedB
             rx_avg = rx_tang_obl(I,J,k)
             ry_avg = ry_tang_obl(I,J,k)
             cff_avg = cff_tangential(I,J,k)
@@ -3879,7 +4166,9 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
           enddo ; enddo
         endif
         if (segment%nudged_grad) then
-          do k=1,nz ; do J=segment%HI%JsdB,segment%HI%JedB
+          !GEM [PR 1] Category: (a) obc algo - wrong loop variable J instead of I on southern segment
+          !GEM do k=1,nz ; do J=segment%HI%JsdB,segment%HI%JedB
+          do k=1,nz ; do I=segment%HI%IsdB,segment%HI%IedB
             ! dhdt gets set to 0 on inflow in oblique case
             if (ry_tang_obl(I,J,k) <= 0.0) then
               tau = segment%Velocity_nudging_timescale_in
@@ -4012,13 +4301,18 @@ subroutine gradient_at_q_points(G, GV, segment, uvel, vvel)
   if (segment%is_E_or_W) then
     if (segment%direction == OBC_DIRECTION_E) then
       I=segment%HI%isdB
+      !GEM [PR 1] Category: (a) obc algo - defensive compute-domain guard against OOB halo reads (added)
+      if (I < G%HI%IscB) return
+      !GEM [PR 1] end
       do k=1,GV%ke
         do J=max(segment%HI%JsdB, G%HI%JsdB+1),min(segment%HI%JedB, G%HI%JedB-1)
           segment%grad_normal(J,1,k) = (uvel(I-1,j+1,k)-uvel(I-1,j,k)) * G%mask2dBu(I-1,J)
           segment%grad_normal(J,2,k) = (uvel(I,j+1,k)-uvel(I,j,k)) * G%mask2dBu(I,J)
         enddo
       enddo
-      if (segment%oblique_tan) then
+      !GEM [PR 1] Category: (a) obc algo - oblique_grad with gamma_uv >= 1 also reads grad_tan
+      !GEM if (segment%oblique_tan) then
+      if (segment%oblique_tan .or. segment%oblique_grad) then
         do k=1,GV%ke
           do J=max(segment%HI%jsd-1, G%HI%jsd),min(segment%HI%jed+1, G%HI%jed)
             segment%grad_tan(j,1,k) = (vvel(i-1,J,k)-vvel(i-1,J-1,k)) * G%mask2dT(i-1,j)
@@ -4038,13 +4332,18 @@ subroutine gradient_at_q_points(G, GV, segment, uvel, vvel)
       endif
     else ! western segment
       I=segment%HI%isdB
+      !GEM [PR 1] Category: (a) obc algo - defensive compute-domain guard against OOB halo reads (added)
+      if (I > G%HI%IecB) return
+      !GEM [PR 1] end
       do k=1,GV%ke
         do J=max(segment%HI%JsdB, G%HI%JsdB+1),min(segment%HI%JedB, G%HI%JedB-1)
           segment%grad_normal(J,1,k) = (uvel(I+1,j+1,k)-uvel(I+1,j,k)) * G%mask2dBu(I+1,J)
           segment%grad_normal(J,2,k) = (uvel(I,j+1,k)-uvel(I,j,k)) * G%mask2dBu(I,J)
         enddo
       enddo
-      if (segment%oblique_tan) then
+      !GEM [PR 1] Category: (a) obc algo - oblique_grad with gamma_uv >= 1 also reads grad_tan
+      !GEM if (segment%oblique_tan) then
+      if (segment%oblique_tan .or. segment%oblique_grad) then
         do k=1,GV%ke
           do J=max(segment%HI%jsd-1, G%HI%jsd),min(segment%HI%jed+1, G%HI%jed)
             segment%grad_tan(j,1,k) = (vvel(i+2,J,k)-vvel(i+2,J-1,k)) * G%mask2dT(i+2,j)
@@ -4066,13 +4365,18 @@ subroutine gradient_at_q_points(G, GV, segment, uvel, vvel)
   elseif (segment%is_N_or_S) then
     if (segment%direction == OBC_DIRECTION_N) then
       J=segment%HI%jsdB
+      !GEM [PR 1] Category: (a) obc algo - defensive compute-domain guard against OOB halo reads (added)
+      if (J < G%HI%JscB) return
+      !GEM [PR 1] end
       do k=1,GV%ke
         do I=max(segment%HI%IsdB, G%HI%IsdB+1),min(segment%HI%IedB, G%HI%IedB-1)
           segment%grad_normal(I,1,k) = (vvel(i+1,J-1,k)-vvel(i,J-1,k)) * G%mask2dBu(I,J-1)
           segment%grad_normal(I,2,k) = (vvel(i+1,J,k)-vvel(i,J,k)) * G%mask2dBu(I,J)
         enddo
       enddo
-      if (segment%oblique_tan) then
+      !GEM [PR 1] Category: (a) obc algo - oblique_grad with gamma_uv >= 1 also reads grad_tan
+      !GEM if (segment%oblique_tan) then
+      if (segment%oblique_tan .or. segment%oblique_grad) then
         do k=1,GV%ke
           do I=max(segment%HI%isd-1, G%HI%isd),min(segment%HI%ied+1, G%HI%ied)
             segment%grad_tan(i,1,k) = (uvel(I,j-1,k)-uvel(I-1,j-1,k)) * G%mask2dT(i,j-1)
@@ -4092,13 +4396,18 @@ subroutine gradient_at_q_points(G, GV, segment, uvel, vvel)
       endif
     else ! south segment
       J=segment%HI%jsdB
+      !GEM [PR 1] Category: (a) obc algo - defensive compute-domain guard against OOB halo reads (added)
+      if (J > G%HI%JecB) return
+      !GEM [PR 1] end
       do k=1,GV%ke
         do I=max(segment%HI%IsdB, G%HI%IsdB+1),min(segment%HI%IedB, G%HI%IedB-1)
           segment%grad_normal(I,1,k) = (vvel(i+1,J+1,k)-vvel(i,J+1,k)) * G%mask2dBu(I,J+1)
           segment%grad_normal(I,2,k) = (vvel(i+1,J,k)-vvel(i,J,k)) * G%mask2dBu(I,J)
         enddo
       enddo
-      if (segment%oblique_tan) then
+      !GEM [PR 1] Category: (a) obc algo - oblique_grad with gamma_uv >= 1 also reads grad_tan
+      !GEM if (segment%oblique_tan) then
+      if (segment%oblique_tan .or. segment%oblique_grad) then
         do k=1,GV%ke
           do I=max(segment%HI%isd-1, G%HI%isd),min(segment%HI%ied+1, G%HI%ied)
             segment%grad_tan(i,1,k) = (uvel(I,j+2,k)-uvel(I-1,j+2,k)) * G%mask2dT(i,j+2)
@@ -4146,13 +4455,21 @@ function get_tracer_index(OBC_seg, tr_name)
   character(len=*), intent(in) :: tr_name   !< The field name
   integer :: get_tracer_index, it
   get_tracer_index = -1
-  it = 1
-  do while(allocated(OBC_seg%tr_Reg%Tr(it)%t))
-    if (trim(OBC_seg%tr_Reg%Tr(it)%name) == trim(tr_name)) then
+  !GEM [PR 3] Category: (b) bgc, (e) errors when use_temperature = false - guard tr_Reg, use ntseg, lowercase
+  !GEM it = 1
+  !GEM do while(allocated(OBC_seg%tr_Reg%Tr(it)%t))
+  !GEM   if (trim(OBC_seg%tr_Reg%Tr(it)%name) == trim(tr_name)) then
+  !GEM     get_tracer_index = it
+  !GEM     exit
+  !GEM   endif
+  !GEM   it = it + 1
+  !GEM enddo
+  if (.not. associated(OBC_seg%tr_Reg)) return
+  do it = 1, OBC_seg%tr_Reg%ntseg
+    if (lowercase(trim(OBC_seg%tr_Reg%Tr(it)%name)) == lowercase(trim(tr_name))) then
       get_tracer_index = it
       exit
     endif
-    it = it + 1
   enddo
 end function get_tracer_index
 
@@ -4213,10 +4530,15 @@ subroutine allocate_OBC_segment_data(OBC, segment)
       allocate(segment%ry_norm_obl(IsdB:IedB,jsd:jed,OBC%ke), source=0.0)
       allocate(segment%cff_normal(IsdB:IedB,jsd:jed,OBC%ke), source=0.0)
     endif
-    if (segment%oblique_tan) &
+    !GEM [PR 1] Category: (a) obc algo - oblique_grad with gamma_uv >= 1 also uses grad_tan
+    !GEM if (segment%oblique_tan) &
+    if (segment%oblique_tan .or. segment%oblique_grad) &
       allocate(segment%grad_tan(jsd-1:jed+1,2,OBC%ke), source=0.0)
+    !GEM [PR 1] Category: (a) obc algo - expand grad_gradient to cover endpoints JsdB:JedB
+    !GEM if (segment%oblique_grad) &
+    !GEM   allocate(segment%grad_gradient(jsd:jed,2,OBC%ke), source=0.0)
     if (segment%oblique_grad) &
-      allocate(segment%grad_gradient(jsd:jed,2,OBC%ke), source=0.0)
+      allocate(segment%grad_gradient(jsd-1:jed+1,2,OBC%ke), source=0.0)
   endif
 
   if (segment%is_N_or_S) then
@@ -4258,10 +4580,15 @@ subroutine allocate_OBC_segment_data(OBC, segment)
       allocate(segment%ry_norm_obl(isd:ied,JsdB:JedB,OBC%ke), source=0.0)
       allocate(segment%cff_normal(isd:ied,JsdB:JedB,OBC%ke), source=0.0)
     endif
-    if (segment%oblique_tan) &
+    !GEM [PR 1] Category: (a) obc algo - oblique_grad with gamma_uv >= 1 also uses grad_tan
+    !GEM if (segment%oblique_tan) &
+    if (segment%oblique_tan .or. segment%oblique_grad) &
       allocate(segment%grad_tan(isd-1:ied+1,2,OBC%ke), source=0.0)
+    !GEM [PR 1] Category: (a) obc algo - expand grad_gradient to cover endpoints IsdB:IedB
+    !GEM if (segment%oblique_grad) &
+    !GEM   allocate(segment%grad_gradient(isd:ied,2,OBC%ke), source=0.0)
     if (segment%oblique_grad) &
-      allocate(segment%grad_gradient(isd:ied,2,OBC%ke), source=0.0)
+      allocate(segment%grad_gradient(isd-1:ied+1,2,OBC%ke), source=0.0)
   endif
 
 end subroutine allocate_OBC_segment_data
@@ -4299,6 +4626,9 @@ subroutine deallocate_OBC_segment_data(segment)
 
   if (associated(segment%tr_Reg)) call segment_tracer_registry_end(segment%tr_Reg)
   if (associated(segment%h_Reg)) call segment_thickness_registry_end(segment%h_Reg)
+  !GEM [PR 6] Category: (a) obc algo - deallocate segment%field pointer array (added)
+  if (associated(segment%field)) deallocate(segment%field)
+  !GEM [PR 6] end
 
 end subroutine deallocate_OBC_segment_data
 
@@ -4405,7 +4735,9 @@ subroutine read_OBC_field_data(G, GV, US, OBC, segment, m, Time)
 
   ! Local variables
   integer :: i, j, k
-  integer :: IsdB, IedB, JsdB, JedB
+  !GEM [PR 6] Category: (a) obc algo - add isd/ied/jsd/jed for asymmetric-safe face slices
+  !GEM integer :: IsdB, IedB, JsdB, JedB
+  integer :: isd, ied, jsd, jed, IsdB, IedB, JsdB, JedB
   real, dimension(:,:,:), pointer :: tmp_buffer_in => NULL()  ! Unrotated input [various units]
   real, dimension(:,:,:), allocatable, target :: tmp_buffer ! A buffer for input data [various units]
   real :: dz_stack(SZK_(GV)) ! Distance between the interfaces at corner points [Z ~> m]
@@ -4423,6 +4755,10 @@ subroutine read_OBC_field_data(G, GV, US, OBC, segment, m, Time)
 
   if (.not. segment%field(m)%use_IO) return
 
+  !GEM [PR 6] Category: (a) obc algo - initialize isd/ied/jsd/jed for asymmetric-safe face slices (added)
+  isd = segment%HI%isd ; ied = segment%HI%ied
+  jsd = segment%HI%jsd ; jed = segment%HI%jed
+  !GEM [PR 6] end
   IsdB = segment%HI%IsdB ; IedB = segment%HI%IedB
   JsdB = segment%HI%JsdB ; JedB = segment%HI%JedB
 
@@ -4496,16 +4832,22 @@ subroutine read_OBC_field_data(G, GV, US, OBC, segment, m, Time)
         segment%field(m)%buffer_src(IsdB,:,:) = &
             tmp_buffer(1, 2*(JsdB+j_seg_offset+1)-1:2*(JedB+j_seg_offset)+1:2, :)
       else
+        !GEM [PR 6] Category: (a) obc algo - JsdB+1 assumes symmetric memory; use jsd:jed
+        !GEM segment%field(m)%buffer_src(IsdB,:,:) = &
+        !GEM     tmp_buffer(1, 2*(JsdB+j_seg_offset+1)+bug_offset:2*(JedB+j_seg_offset):2, :)
         segment%field(m)%buffer_src(IsdB,:,:) = &
-            tmp_buffer(1, 2*(JsdB+j_seg_offset+1)+bug_offset:2*(JedB+j_seg_offset):2, :)
+            tmp_buffer(1, 2*(jsd+j_seg_offset)+bug_offset:2*(jed+j_seg_offset):2, :)
       endif
     else
       if (.not.segment%field(m)%on_face) then
         segment%field(m)%buffer_src(:,JsdB,:) = &
             tmp_buffer(2*(IsdB+i_seg_offset+1)-1:2*(IedB+i_seg_offset)+1:2, 1, :)
       else
+        !GEM [PR 6] Category: (a) obc algo - IsdB+1 assumes symmetric memory; use isd:ied
+        !GEM segment%field(m)%buffer_src(:,JsdB,:) = &
+        !GEM     tmp_buffer(2*(IsdB+i_seg_offset+1)+bug_offset:2*(IedB+i_seg_offset):2, 1, :)
         segment%field(m)%buffer_src(:,JsdB,:) = &
-            tmp_buffer(2*(IsdB+i_seg_offset+1)+bug_offset:2*(IedB+i_seg_offset):2, 1, :)
+            tmp_buffer(2*(isd+i_seg_offset)+bug_offset:2*(ied+i_seg_offset):2, 1, :)
       endif
     endif
   else  ! Not brushcutter_mode.
@@ -4514,16 +4856,22 @@ subroutine read_OBC_field_data(G, GV, US, OBC, segment, m, Time)
         segment%field(m)%buffer_src(IsdB,:,:) = &
               tmp_buffer(1,JsdB+j_seg_offset+1:JedB+j_seg_offset+1,:)
       else
+        !GEM [PR 6] Category: (a) obc algo - JsdB+1 assumes symmetric memory; use jsd:jed
+        !GEM segment%field(m)%buffer_src(IsdB,:,:) = &
+        !GEM       tmp_buffer(1,JsdB+j_seg_offset+1:JedB+j_seg_offset,:)
         segment%field(m)%buffer_src(IsdB,:,:) = &
-              tmp_buffer(1,JsdB+j_seg_offset+1:JedB+j_seg_offset,:)
+              tmp_buffer(1,jsd+j_seg_offset:jed+j_seg_offset,:)
       endif
     else
       if (.not.segment%field(m)%on_face) then
         segment%field(m)%buffer_src(:,JsdB,:) = &
               tmp_buffer(IsdB+i_seg_offset+1:IedB+i_seg_offset+1,1,:)
       else
+        !GEM [PR 6] Category: (a) obc algo - IsdB+1 assumes symmetric memory; use isd:ied
+        !GEM segment%field(m)%buffer_src(:,JsdB,:) = &
+        !GEM       tmp_buffer(IsdB+i_seg_offset+1:IedB+i_seg_offset,1,:)
         segment%field(m)%buffer_src(:,JsdB,:) = &
-              tmp_buffer(IsdB+i_seg_offset+1:IedB+i_seg_offset,1,:)
+              tmp_buffer(isd+i_seg_offset:ied+i_seg_offset,1,:)
       endif
     endif
   endif
@@ -4555,16 +4903,22 @@ subroutine read_OBC_field_data(G, GV, US, OBC, segment, m, Time)
           segment%field(m)%dz_src(IsdB,:,:) = &
               tmp_buffer(1, 2*(JsdB+j_seg_offset+1)-1:2*(JedB+j_seg_offset)+1:2, :)
         else
+          !GEM [PR 6] Category: (a) obc algo - JsdB+1 assumes symmetric memory; use jsd:jed
+          !GEM segment%field(m)%dz_src(IsdB,:,:) = &
+          !GEM     tmp_buffer(1, 2*(JsdB+j_seg_offset+1)+bug_offset:2*(JedB+j_seg_offset):2, :)
           segment%field(m)%dz_src(IsdB,:,:) = &
-              tmp_buffer(1, 2*(JsdB+j_seg_offset+1)+bug_offset:2*(JedB+j_seg_offset):2, :)
+              tmp_buffer(1, 2*(jsd+j_seg_offset)+bug_offset:2*(jed+j_seg_offset):2, :)
         endif
       else
         if (.not.segment%field(m)%on_face) then
           segment%field(m)%dz_src(:,JsdB,:) = &
               tmp_buffer(2*(IsdB+i_seg_offset+1)-1:2*(IedB+i_seg_offset)+1:2, 1, :)
         else
+          !GEM [PR 6] Category: (a) obc algo - IsdB+1 assumes symmetric memory; use isd:ied
+          !GEM segment%field(m)%dz_src(:,JsdB,:) = &
+          !GEM     tmp_buffer(2*(IsdB+i_seg_offset+1)+bug_offset:2*(IedB+i_seg_offset):2, 1, :)
           segment%field(m)%dz_src(:,JsdB,:) = &
-              tmp_buffer(2*(IsdB+i_seg_offset+1)+bug_offset:2*(IedB+i_seg_offset):2, 1, :)
+              tmp_buffer(2*(isd+i_seg_offset)+bug_offset:2*(ied+i_seg_offset):2, 1, :)
         endif
       endif
     else  ! Not brushcutter_mode.
@@ -4573,16 +4927,22 @@ subroutine read_OBC_field_data(G, GV, US, OBC, segment, m, Time)
           segment%field(m)%dz_src(IsdB,:,:) = &
               tmp_buffer(1,JsdB+j_seg_offset+1:JedB+j_seg_offset+1,:)
         else
+          !GEM [PR 6] Category: (a) obc algo - JsdB+1 assumes symmetric memory; use jsd:jed
+          !GEM segment%field(m)%dz_src(IsdB,:,:) = &
+          !GEM     tmp_buffer(1,JsdB+j_seg_offset+1:JedB+j_seg_offset,:)
           segment%field(m)%dz_src(IsdB,:,:) = &
-              tmp_buffer(1,JsdB+j_seg_offset+1:JedB+j_seg_offset,:)
+              tmp_buffer(1,jsd+j_seg_offset:jed+j_seg_offset,:)
         endif
       else
         if (.not.segment%field(m)%on_face) then
           segment%field(m)%dz_src(:,JsdB,:) = &
               tmp_buffer(IsdB+i_seg_offset+1:IedB+i_seg_offset+1,1,:)
         else
+          !GEM [PR 6] Category: (a) obc algo - IsdB+1 assumes symmetric memory; use isd:ied
+          !GEM segment%field(m)%dz_src(:,JsdB,:) = &
+          !GEM     tmp_buffer(IsdB+i_seg_offset+1:IedB+i_seg_offset,1,:)
           segment%field(m)%dz_src(:,JsdB,:) = &
-              tmp_buffer(IsdB+i_seg_offset+1:IedB+i_seg_offset,1,:)
+              tmp_buffer(isd+i_seg_offset:ied+i_seg_offset,1,:)
         endif
       endif
     endif
@@ -4604,14 +4964,32 @@ subroutine read_OBC_field_data(G, GV, US, OBC, segment, m, Time)
           if ((G%mask2dCu(I,j) > 0.0) .or. (G%mask2dCu(I,j+1) > 0.0)) then
             dz_stack(:) = (1.0 / (G%mask2dCu(I,j) + G%mask2dCu(I,j+1))) * &
               (G%mask2dCu(I,j) * segment%dz(I,j,:) + G%mask2dCu(I,j+1) * segment%dz(I,j+1,:))
+            !GEM [PR 6] Category: (a) obc algo - normalize source dz to match dz_stack at vorticity nodes (added)
+            net_dz_src = 0.0
+            do k=1,segment%field(m)%nk_src
+              net_dz_src = net_dz_src + segment%field(m)%dz_src(I,J,k)
+            enddo
+            net_dz_int = 0.0
+            do k=1,GV%ke
+              net_dz_int = net_dz_int + dz_stack(k)
+            enddo
+            scl_fac = 1.0 ; if (net_dz_src > 0.0) scl_fac = net_dz_int / net_dz_src
+            !GEM [PR 6] end
+            !GEM [PR 6] Category: (a) obc algo - rescale dz_src at vorticity nodes to match dz_stack
+            !GEM call remapping_core_h(OBC%remap_z_CS, &
+            !GEM       segment%field(m)%nk_src, segment%field(m)%dz_src(I,J,:), &
+            !GEM       segment%field(m)%buffer_src(I,J,:), &
+            !GEM       GV%ke, dz_stack, segment%field(m)%buffer_dst(I,J,:))
             call remapping_core_h(OBC%remap_z_CS, &
-                  segment%field(m)%nk_src, segment%field(m)%dz_src(I,J,:), &
+                  segment%field(m)%nk_src, scl_fac*segment%field(m)%dz_src(I,J,:), &
                   segment%field(m)%buffer_src(I,J,:), &
                   GV%ke, dz_stack, segment%field(m)%buffer_dst(I,J,:))
           endif
         enddo
       else
-        do j = JsdB+1, JedB
+        !GEM [PR 6] Category: (a) obc algo - JsdB+1 skips j=jsd on asymmetric grids; use jsd:jed
+        !GEM do j = JsdB+1, JedB
+        do j = jsd, jed
           ! Using the h remapping approach
           ! Pretty sure we need to check for source/target grid consistency here
           segment%field(m)%buffer_dst(I,j,:) = 0.0  ! initialize remap destination buffer
@@ -4643,14 +5021,32 @@ subroutine read_OBC_field_data(G, GV, US, OBC, segment, m, Time)
             ! Pretty sure we need to check for source/target grid consistency here
             dz_stack(:) = (1.0 / (G%mask2dCv(i,J) + G%mask2dCv(i+1,J))) * &
               (G%mask2dCv(i,J) * segment%dz(i,J,:) + G%mask2dCv(i+1,J) * segment%dz(i+1,J,:))
+            !GEM [PR 6] Category: (a) obc algo - normalize source dz to match dz_stack at vorticity nodes (added)
+            net_dz_src = 0.0
+            do k=1,segment%field(m)%nk_src
+              net_dz_src = net_dz_src + segment%field(m)%dz_src(I,J,k)
+            enddo
+            net_dz_int = 0.0
+            do k=1,GV%ke
+              net_dz_int = net_dz_int + dz_stack(k)
+            enddo
+            scl_fac = 1.0 ; if (net_dz_src > 0.0) scl_fac = net_dz_int / net_dz_src
+            !GEM [PR 6] end
+            !GEM [PR 6] Category: (a) obc algo - rescale dz_src at vorticity nodes to match dz_stack
+            !GEM call remapping_core_h(OBC%remap_z_CS, &
+            !GEM       segment%field(m)%nk_src, segment%field(m)%dz_src(I,J,:), &
+            !GEM       segment%field(m)%buffer_src(I,J,:), &
+            !GEM       GV%ke, dz_stack, segment%field(m)%buffer_dst(I,J,:))
             call remapping_core_h(OBC%remap_z_CS, &
-                  segment%field(m)%nk_src, segment%field(m)%dz_src(I,J,:), &
+                  segment%field(m)%nk_src, scl_fac*segment%field(m)%dz_src(I,J,:), &
                   segment%field(m)%buffer_src(I,J,:), &
                   GV%ke, dz_stack, segment%field(m)%buffer_dst(I,J,:))
           endif
         enddo
       else
-        do i = IsdB+1, IedB
+        !GEM [PR 6] Category: (a) obc algo - IsdB+1 skips i=isd on asymmetric grids; use isd:ied
+        !GEM do i = IsdB+1, IedB
+        do i = isd, ied
         ! Using the h remapping approach
         ! Pretty sure we need to check for source/target grid consistency here
           segment%field(m)%buffer_dst(i,J,:) = 0.0  ! initialize remap destination buffer
@@ -4911,26 +5307,46 @@ subroutine update_OBC_dynamics_data(G, GV, US, OBC, h, Time)
         enddo ; enddo ; enddo
       endif
 
-      do k=1,nz ; do J=JsdB,JedB ; do I=IsdB,IedB
-        segment%tangential_vel(I,J,k) = segment%field(F_VT)%buffer_dst(I,J,k) + segment%tidal_vt(I,J)
-      enddo ; enddo ; enddo
-
+      !GEM [PR 1] Category: (a) obc algo - do not overwrite radiated tangential_vel with nudging target
+      !GEM do k=1,nz ; do J=JsdB,JedB ; do I=IsdB,IedB
+      !GEM   segment%tangential_vel(I,J,k) = segment%field(F_VT)%buffer_dst(I,J,k) + segment%tidal_vt(I,J)
+      !GEM enddo ; enddo ; enddo
+      !GEM if (allocated(segment%nudged_tangential_vel)) then
+      !GEM   do k=1,nz ; do J=JsdB,JedB ; do I=IsdB,IedB
+      !GEM     segment%nudged_tangential_vel(I,J,k) = segment%tangential_vel(I,J,k)
+      !GEM   enddo ; enddo ; enddo
+      !GEM endif
       if (allocated(segment%nudged_tangential_vel)) then
         do k=1,nz ; do J=JsdB,JedB ; do I=IsdB,IedB
-          segment%nudged_tangential_vel(I,J,k) = segment%tangential_vel(I,J,k)
+          segment%nudged_tangential_vel(I,J,k) = segment%field(F_VT)%buffer_dst(I,J,k) + segment%tidal_vt(I,J)
+        enddo ; enddo ; enddo
+      endif
+      if (.not. (segment%radiation_tan .or. segment%oblique_tan)) then
+        do k=1,nz ; do J=JsdB,JedB ; do I=IsdB,IedB
+          segment%tangential_vel(I,J,k) = segment%field(F_VT)%buffer_dst(I,J,k) + segment%tidal_vt(I,J)
         enddo ; enddo ; enddo
       endif
     endif
 
     ! Update tangential gradient dvdx and dudy
     if (allocated(segment%tangential_grad) .and. allocated(segment%field(F_G)%buffer_dst)) then
-      do k=1,nz ; do J=JsdB,JedB ; do I=IsdB,IedB
-        segment%tangential_grad(I,J,k) = segment%field(F_G)%buffer_dst(I,J,k)
-      enddo ; enddo ; enddo
-
+      !GEM [PR 1] Category: (a) obc algo - do not overwrite radiated tangential_grad with nudging target
+      !GEM do k=1,nz ; do J=JsdB,JedB ; do I=IsdB,IedB
+      !GEM   segment%tangential_grad(I,J,k) = segment%field(F_G)%buffer_dst(I,J,k)
+      !GEM enddo ; enddo ; enddo
+      !GEM if (allocated(segment%nudged_tangential_grad)) then
+      !GEM   do k=1,nz ; do J=JsdB,JedB ; do I=IsdB,IedB
+      !GEM     segment%nudged_tangential_grad(I,J,k) = segment%tangential_grad(I,J,k)
+      !GEM   enddo ; enddo ; enddo
+      !GEM endif
       if (allocated(segment%nudged_tangential_grad)) then
         do k=1,nz ; do J=JsdB,JedB ; do I=IsdB,IedB
-          segment%nudged_tangential_grad(I,J,k) = segment%tangential_grad(I,J,k)
+          segment%nudged_tangential_grad(I,J,k) = segment%field(F_G)%buffer_dst(I,J,k)
+        enddo ; enddo ; enddo
+      endif
+      if (.not. (segment%radiation_grad .or. segment%oblique_grad)) then
+        do k=1,nz ; do J=JsdB,JedB ; do I=IsdB,IedB
+          segment%tangential_grad(I,J,k) = segment%field(F_G)%buffer_dst(I,J,k)
         enddo ; enddo ; enddo
       endif
     endif
@@ -4986,6 +5402,9 @@ subroutine update_OBC_tracer_data(OBC, include_bgc)
   do n=1,OBC%number_of_segments
     segment => OBC%segment(n)
     if (.not. segment%on_pe) cycle ! continue to next segment if not in data domain
+    !GEM [PR 3] Category: (e) errors when use_temperature = false - guard unassociated tr_Reg (added)
+    if (.not. associated(segment%tr_Reg)) cycle
+    !GEM [PR 3] end
 
     if (segment%is_E_or_W) then
       is_seg = segment%HI%IsdB ; ie_seg = is_seg
@@ -4999,6 +5418,9 @@ subroutine update_OBC_tracer_data(OBC, include_bgc)
       if (.not. allocated(segment%field(m)%buffer_dst)) cycle
       if (segment%field(m)%bgc_tracer .and. (.not. do_bgc)) cycle
       nt = segment%field(m)%tr_index
+      !GEM [PR 3] Category: (e) errors when use_temperature = false - skip unmapped tracer index (added)
+      if (nt <= 0) cycle
+      !GEM [PR 3] end
       do k=1,nz ; do j=js_seg,je_seg ; do i=is_seg,ie_seg
         segment%tr_Reg%Tr(nt)%t(i,j,k) = segment%field(m)%buffer_dst(i,j,k)
       enddo ; enddo ; enddo
@@ -5023,6 +5445,9 @@ subroutine initialize_OBC_tracer_reservoirs(OBC)
   do n=1,OBC%number_of_segments
     segment => OBC%segment(n)
     if (.not. segment%on_pe) cycle
+    !GEM [PR 3] Category: (e) errors when use_temperature = false - guard unassociated tr_Reg (added)
+    if (.not. associated(segment%tr_Reg)) cycle
+    !GEM [PR 3] end
 
     isd = segment%HI%isd ; ied = segment%HI%ied ; IsdB = segment%HI%IsdB ; IedB = segment%HI%IedB
     jsd = segment%HI%jsd ; jed = segment%HI%jed ; JsdB = segment%HI%JsdB ; JedB = segment%HI%JedB
@@ -5040,6 +5465,9 @@ subroutine initialize_OBC_tracer_reservoirs(OBC)
       if ((.not. allocated(segment%field(m)%buffer_dst)) .or. &
           (segment%field(m)%bgc_tracer .and. (.not. OBC%update_OBC_seg_data))) cycle
       nt = segment%field(m)%tr_index
+      !GEM [PR 3] Category: (e) errors when use_temperature = false - skip unmapped tracer index (added)
+      if (nt <= 0) cycle
+      !GEM [PR 3] end
       if (.not. segment%tr_Reg%Tr(nt)%is_initialized) then ! T/S may be initialized by fill_temp_salt_segments
         do k=1,nz ; do j=js_seg,je_seg ; do i=is_seg,ie_seg
           segment%tr_Reg%Tr(nt)%tres(i,j,k) = segment%tr_Reg%Tr(nt)%t(i,j,k)
@@ -5074,6 +5502,12 @@ subroutine update_OBC_ramp(Time, OBC, US, activate)
       OBC%ramp_start_time = Time ! Record the current time
       OBC%ramping_is_activated = .true.
       OBC%trunc_ramp_time = OBC%ramp_timescale ! times 3.0 for tanh
+    !GEM [PR 5] Category: (a) obc algo - disable ramp and set ramp_value=1 on restart (activate=.false.) (added)
+    else
+      OBC%ramp_value = 1.0
+      OBC%ramp = .false.
+      return
+    !GEM [PR 5] end
     endif
   endif
   if (.not.OBC%ramping_is_activated) return
@@ -5156,7 +5590,10 @@ subroutine segment_thickness_reservoir_init(GV, US, OBC, param_file)
     IsdB = segment%HI%IsdB ; IedB = segment%HI%IedB
     JsdB = segment%HI%JsdB ; JedB = segment%HI%JedB
 
-    segment%h_Reg%scale = US%Z_to_m
+    !GEM [PR 4] Category: (c) reservoirs - initialize h_Reg%name & convert MKS->H via 1/GV%H_to_MKS
+    !GEM segment%h_Reg%scale = US%Z_to_m
+    segment%h_Reg%name = 'h'
+    segment%h_Reg%scale = 1.0 / GV%H_to_MKS
     do m=1,segment%num_fields
       if (uppercase(segment%field(m)%name) == uppercase(segment%h_Reg%name)) then
         if (.not. segment%field(m)%use_IO) then
@@ -5250,6 +5687,10 @@ subroutine register_segment_tracer(tr_ptr, ntr_index, param_file, GV, segment, O
           if ((segment%field(m)%scale /= 0.0) .and. (segment%field(m)%scale /= 1.0)) &
             rescale = scale / segment%field(m)%scale
           segment%field(m)%value = rescale * segment%field(m)%value
+          !GEM [PR 4] Category: (c) reservoirs - rescale buffer_dst if already allocated for const field (added)
+          if (allocated(segment%field(m)%buffer_dst)) &
+            segment%field(m)%buffer_dst(:,:,:) = rescale * segment%field(m)%buffer_dst(:,:,:)
+          !GEM [PR 4] end
         endif
         segment%field(m)%scale = scale
       endif
@@ -5415,6 +5856,9 @@ subroutine register_obgc_segments(GV, OBC, tr_Reg, param_file, tr_name)
   integer :: n, m
   type(OBC_segment_type), pointer :: segment => NULL() ! pointer to segment type list
   type(tracer_type),      pointer :: tr_ptr => NULL()
+  !GEM [PR 3] Category: (b) bgc, (c) reservoirs - pointer to traverse obgc_segments_props (added)
+  type(external_tracers_segments_props), pointer :: node => NULL()
+  !GEM [PR 3] end
   real                            :: resrv_lfac_in  ! Per-tracer multiplier for the inward reservoir
                                                     ! relaxation length scale [nondim].
   real                            :: resrv_lfac_out ! Per-tracer multiplier for the outward reservoir
@@ -5428,6 +5872,17 @@ subroutine register_obgc_segments(GV, OBC, tr_Reg, param_file, tr_name)
     call tracer_name_lookup(tr_Reg, ntr_id, tr_ptr, tr_name)
     resrv_lfac_in  = 1.0
     resrv_lfac_out = 1.0
+    !GEM [PR 3] Category: (b) bgc, (c) reservoirs - read lfac from obgc_segments_props before seg fields exist (added)
+    node => OBC%obgc_segments_props
+    do while (associated(node))
+      if (lowercase(trim(node%tracer_name)) == lowercase(trim(tr_name))) then
+        resrv_lfac_in  = node%lfac_in
+        resrv_lfac_out = node%lfac_out
+        exit
+      endif
+      node => node%next
+    enddo
+    !GEM [PR 3] end
     do m=1,segment%num_fields
       if (lowercase(segment%field(m)%name) == lowercase(tr_name)) then
         resrv_lfac_in  = segment%field(m)%resrv_lfac_in
@@ -5455,7 +5910,9 @@ subroutine fill_obgc_segments(G, GV, OBC, tr_ptr, tr_name)
 
   if (.not. associated(OBC)) return
   call pass_var(tr_ptr, G%Domain)
-  nz = G%ke
+  !GEM [PR 3] Category: (b) bgc - use GV%ke instead of G%ke
+  !GEM nz = G%ke
+  nz = GV%ke
   do n=1,OBC%number_of_segments
     segment => OBC%segment(n)
     if (.not. segment%on_pe) cycle
@@ -5533,7 +5990,9 @@ subroutine fill_temp_salt_segments(G, GV, US, OBC, tv)
   type(OBC_segment_type), pointer :: segment => NULL() ! pointer to segment type list
 
   if (.not. associated(OBC)) return
-  if (.not. associated(tv%T) .and. associated(tv%S)) return
+  !GEM [PR 3] Category: (e) errors when use_temperature = false - .not. binds tighter than .and.
+  !GEM if (.not. associated(tv%T) .and. associated(tv%S)) return
+  if (.not. (associated(tv%T) .and. associated(tv%S))) return
   ! Both temperature and salinity fields
 
   nz = GV%ke
@@ -5686,8 +6145,11 @@ subroutine mask_outside_OBCs(G, US, param_file, OBC)
   ! mask has been initialized, set mask values based on depth.
   do j=G%jsd,G%jed
     do i=G%isd,G%ied
-      if (G%bathyT(i,j) <= min_depth) color(i,j) = cland
-      if (G%bathyT(i,j) <= min_depth) color2(i,j) = cland
+      !GEM [PR 6] Category: (a) obc algo, (d) input parameter related error - use Dmask instead of min_depth
+      !GEM if (G%bathyT(i,j) <= min_depth) color(i,j) = cland
+      !GEM if (G%bathyT(i,j) <= min_depth) color2(i,j) = cland
+      if (G%bathyT(i,j) <= Dmask) color(i,j) = cland
+      if (G%bathyT(i,j) <= Dmask) color2(i,j) = cland
     enddo
   enddo
 
@@ -5761,6 +6223,9 @@ subroutine flood_fill(G, color, cin, cout, cland)
 ! Local variables
   integer :: i, j, ncount
 
+  !GEM [PR 6] Category: (a) obc algo - sync seeded halos before multi-PE flood fill loop (added)
+  call pass_var(color, G%Domain)
+  !GEM [PR 6] end
   ncount = 1
   do while (ncount > 0)
     ncount = 0
@@ -5821,6 +6286,9 @@ subroutine flood_fill2(G, color, cin, cout, cland)
 ! Local variables
   integer :: i, j, ncount
 
+  !GEM [PR 6] Category: (a) obc algo - sync seeded halos before multi-PE flood fill loop (added)
+  call pass_var(color, G%Domain)
+  !GEM [PR 6] end
   ncount = 1
   do while (ncount > 0)
     ncount = 0
@@ -5920,43 +6388,66 @@ subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, res
 
     vd(1) = var_desc("rx_oblique_u", "m2 s-2", "X-Direction Radiation Speed Squared for EW oblique OBCs", 'u', 'L')
     vd(2) = var_desc("ry_oblique_v", "m2 s-2", "Y-Direction Radiation Speed Squared for NS oblique OBCs", 'v', 'L')
+    !GEM [PR 5] Category: (a) obc algo - rx_oblique_u/ry_oblique_v is a scalar pair; missing scalar_pair=.true.
+    !GEM call register_restart_pair(OBC%rx_oblique_u, OBC%ry_oblique_v, vd(1), vd(2), .false., &
+    !GEM                            restart_CS, conversion=US%L_T_to_m_s**2)
     call register_restart_pair(OBC%rx_oblique_u, OBC%ry_oblique_v, vd(1), vd(2), .false., &
-                               restart_CS, conversion=US%L_T_to_m_s**2)
-    vd(1) = var_desc("ry_oblique_u", "m2 s-2", "Y-Direction Radiation Speed Squared for EW oblique OBCs", 'u', 'L')
-    vd(2) = var_desc("rx_oblique_v", "m2 s-2", "X-Direction Radiation Speed Squared for NS oblique OBCs", 'v', 'L')
-    call register_restart_pair(OBC%ry_oblique_u, OBC%rx_oblique_v, vd(1), vd(2), .false., &
+                               restart_CS, conversion=US%L_T_to_m_s**2, scalar_pair=.true.)
+!GEM [PR 5] Category: (a) obc algo - (ry_oblique_u, rx_oblique_v) is (y,x)-ordered; pass (x,y) for rotation signs
+!GEM vd(1) = var_desc("ry_oblique_u", "m2 s-2", "Y-Direction Radiation Speed Squared for EW oblique OBCs", 'u', 'L')
+!GEM vd(2) = var_desc("rx_oblique_v", "m2 s-2", "X-Direction Radiation Speed Squared for NS oblique OBCs", 'v', 'L')
+!GEM call register_restart_pair(OBC%ry_oblique_u, OBC%rx_oblique_v, vd(1), vd(2), .false., &
+!GEM                            restart_CS, conversion=US%L_T_to_m_s**2)
+    vd(1) = var_desc("rx_oblique_v", "m2 s-2", "X-Direction Radiation Speed Squared for NS oblique OBCs", 'v', 'L')
+    vd(2) = var_desc("ry_oblique_u", "m2 s-2", "Y-Direction Radiation Speed Squared for EW oblique OBCs", 'u', 'L')
+    call register_restart_pair(OBC%rx_oblique_v, OBC%ry_oblique_u, vd(1), vd(2), .false., &
                                restart_CS, conversion=US%L_T_to_m_s**2)
 
     vd(1) = var_desc("norm_oblique_u", "m2 s-2", "Denominator for normalizing EW oblique OBC radiation rates", &
                      'u', 'L')
     vd(2) = var_desc("norm_oblique_v", "m2 s-2", "Denominator for normalizing NS oblique OBC radiation rates", &
                      'v', 'L')
+    !GEM [PR 5] Category: (a) obc algo - cff_normal_u/v is a positive scalar pair; missing scalar_pair=.true.
+    !GEM call register_restart_pair(OBC%cff_normal_u, OBC%cff_normal_v, vd(1), vd(2), .false., &
+    !GEM                            restart_CS, conversion=US%L_T_to_m_s**2)
     call register_restart_pair(OBC%cff_normal_u, OBC%cff_normal_v, vd(1), vd(2), .false., &
-                               restart_CS, conversion=US%L_T_to_m_s**2)
+                               restart_CS, conversion=US%L_T_to_m_s**2, scalar_pair=.true.)
   endif
 
   if (OBC%thickness_x_reservoirs_used) then
     allocate(OBC%h_res_x(HI%isdB:HI%iedB,HI%jsd:HI%jed,GV%ke), source=0.0)
     if (modulo(HI%turns, 2) /= 0) then
       write(var_name,'("h_res_y")')
+      !GEM [PR 4] Category: (c) reservoirs - thickness restart units should use get_thickness_units(GV), not Conc
+      !GEM call register_restart_field(OBC%h_res_x(:,:,:), var_name, .false., restart_CS, &
+      !GEM          longname="Layer thickness for NS OBCs", units="Conc", hor_grid='v')
       call register_restart_field(OBC%h_res_x(:,:,:), var_name, .false., restart_CS, &
-               longname="Layer thickness for NS OBCs", units="Conc", hor_grid='v')
+               longname="Layer thickness for NS OBCs", units=trim(get_thickness_units(GV)), hor_grid='v')
     else
       write(var_name,'("h_res_x")')
+      !GEM [PR 4] Category: (c) reservoirs - thickness restart units should use get_thickness_units(GV), not Conc
+      !GEM call register_restart_field(OBC%h_res_x(:,:,:), var_name, .false., restart_CS, &
+      !GEM          longname="Layer thickness for EW OBCs", units="Conc", hor_grid='u')
       call register_restart_field(OBC%h_res_x(:,:,:), var_name, .false., restart_CS, &
-               longname="Layer thickness for EW OBCs", units="Conc", hor_grid='u')
+               longname="Layer thickness for EW OBCs", units=trim(get_thickness_units(GV)), hor_grid='u')
     endif
   endif
   if (OBC%thickness_y_reservoirs_used) then
     allocate(OBC%h_res_y(HI%isd:HI%ied,HI%jsdB:HI%jedB,GV%ke), source=0.0)
     if (modulo(HI%turns, 2) /= 0) then
       write(var_name,'("h_res_x")')
+      !GEM [PR 4] Category: (c) reservoirs - thickness restart units should use get_thickness_units(GV), not Conc
+      !GEM call register_restart_field(OBC%h_res_y(:,:,:), var_name, .false., restart_CS, &
+      !GEM          longname="Layer thickness for EW OBCs", units="Conc", hor_grid='u')
       call register_restart_field(OBC%h_res_y(:,:,:), var_name, .false., restart_CS, &
-               longname="Layer thickness for EW OBCs", units="Conc", hor_grid='u')
+               longname="Layer thickness for EW OBCs", units=trim(get_thickness_units(GV)), hor_grid='u')
     else
       write(var_name,'("h_res_y")')
+      !GEM [PR 4] Category: (c) reservoirs - thickness restart units should use get_thickness_units(GV), not Conc
+      !GEM call register_restart_field(OBC%h_res_y(:,:,:), var_name, .false., restart_CS, &
+      !GEM          longname="Layer thickness for NS OBCs", units="Conc", hor_grid='v')
       call register_restart_field(OBC%h_res_y(:,:,:), var_name, .false., restart_CS, &
-               longname="Layer thickness for NS OBCs", units="Conc", hor_grid='v')
+               longname="Layer thickness for NS OBCs", units=trim(get_thickness_units(GV)), hor_grid='v')
     endif
   endif
 
@@ -6183,8 +6674,11 @@ subroutine update_segment_thickness_reservoirs(G, GV, uhr, vhr, h, OBC)
   if (associated(OBC)) then ; if (OBC%OBC_pe) then ; do n=1,OBC%number_of_segments
     segment=>OBC%segment(n)
     if (.not. associated(segment%h_Reg)) cycle
-    b_in  = 0.0 ; if (segment%Tr_InvLscale_in  < 0.0) b_in  = 1.0
-    b_out = 0.0 ; if (segment%Tr_InvLscale_out < 0.0) b_out = 1.0
+    !GEM [PR 4] Category: (c) reservoirs - checked tracer Tr_InvLscale instead of thickness Th_InvLscale
+    !GEM b_in  = 0.0 ; if (segment%Tr_InvLscale_in  < 0.0) b_in  = 1.0
+    !GEM b_out = 0.0 ; if (segment%Tr_InvLscale_out < 0.0) b_out = 1.0
+    b_in  = 0.0 ; if (segment%Th_InvLscale_in  < 0.0) b_in  = 1.0
+    b_out = 0.0 ; if (segment%Th_InvLscale_out < 0.0) b_out = 1.0
     if (segment%is_E_or_W) then
       I = segment%HI%IsdB
       do j=segment%HI%jsd,segment%HI%jed
@@ -6214,9 +6708,14 @@ subroutine update_segment_thickness_reservoirs(G, GV, uhr, vhr, h, OBC)
           ! When InvLscale_in is 0 and inflow, only nudged data is applied to reservoirs
           a_out = b_out * max(0.0, sign(1.0, idir*uhr(I,j,k)))
           a_in  = b_in  * min(0.0, sign(1.0, idir*uhr(I,j,k)))
-          u_L_out = max(0.0, (idir*uhr(I,j,k))*segment%Th_InvLscale_out*resrv_lfac_out / &
+          !GEM [PR 4] Category: (c) reservoirs - mask finite-L term when sentinel Th_InvLscale < 0 (instant mode)
+          !GEM u_L_out = max(0.0, (idir*uhr(I,j,k))*segment%Th_InvLscale_out*resrv_lfac_out / &
+          !GEM           ((h(i+ishift,j,k) + GV%H_subroundoff)*G%dyCu(I,j)))
+          !GEM u_L_in  = min(0.0, (idir*uhr(I,j,k))*segment%Th_InvLscale_in*resrv_lfac_in  / &
+          !GEM           ((h(i+ishift,j,k) + GV%H_subroundoff)*G%dyCu(I,j)))
+          u_L_out = (1.0 - b_out) * max(0.0, (idir*uhr(I,j,k))*segment%Th_InvLscale_out*resrv_lfac_out / &
                     ((h(i+ishift,j,k) + GV%H_subroundoff)*G%dyCu(I,j)))
-          u_L_in  = min(0.0, (idir*uhr(I,j,k))*segment%Th_InvLscale_in*resrv_lfac_in  / &
+          u_L_in  = (1.0 - b_in)  * min(0.0, (idir*uhr(I,j,k))*segment%Th_InvLscale_in*resrv_lfac_in  / &
                     ((h(i+ishift,j,k) + GV%H_subroundoff)*G%dyCu(I,j)))
           fac1 = (1.0 - (a_out - a_in)) + ((u_L_out + a_out) - (u_L_in + a_in))
           segment%h_Reg%h_res(I,j,k) = (1.0/fac1) * &
@@ -6251,9 +6750,14 @@ subroutine update_segment_thickness_reservoirs(G, GV, uhr, vhr, h, OBC)
         if (allocated(segment%h_Reg%h_res)) then ; do k=1,nz
           a_out = b_out * max(0.0, sign(1.0, jdir*vhr(i,J,k)))
           a_in  = b_in  * min(0.0, sign(1.0, jdir*vhr(i,J,k)))
-          v_L_out = max(0.0, (jdir*vhr(i,J,k))*segment%Th_InvLscale_out*resrv_lfac_out / &
+          !GEM [PR 4] Category: (c) reservoirs - mask finite-L term when sentinel Th_InvLscale < 0 (instant mode)
+          !GEM v_L_out = max(0.0, (jdir*vhr(i,J,k))*segment%Th_InvLscale_out*resrv_lfac_out / &
+          !GEM           ((h(i,j+jshift,k) + GV%H_subroundoff)*G%dxCv(i,J)))
+          !GEM v_L_in  = min(0.0, (jdir*vhr(i,J,k))*segment%Th_InvLscale_in*resrv_lfac_in  / &
+          !GEM           ((h(i,j+jshift,k) + GV%H_subroundoff)*G%dxCv(i,J)))
+          v_L_out = (1.0 - b_out) * max(0.0, (jdir*vhr(i,J,k))*segment%Th_InvLscale_out*resrv_lfac_out / &
                     ((h(i,j+jshift,k) + GV%H_subroundoff)*G%dxCv(i,J)))
-          v_L_in  = min(0.0, (jdir*vhr(i,J,k))*segment%Th_InvLscale_in*resrv_lfac_in  / &
+          v_L_in  = (1.0 - b_in)  * min(0.0, (jdir*vhr(i,J,k))*segment%Th_InvLscale_in*resrv_lfac_in  / &
                     ((h(i,j+jshift,k) + GV%H_subroundoff)*G%dxCv(i,J)))
           fac1 = (1.0 - (a_out - a_in)) + ((v_L_out + a_out) - (v_L_in + a_in))
           segment%h_Reg%h_res(i,J,k) = (1.0/fac1) * &
@@ -6301,7 +6805,9 @@ subroutine remap_OBC_fields(G, GV, h_old, h_new, OBC, PCM_cell)
 
   if (associated(OBC)) then ; if (OBC%OBC_pe) then ; do n=1,OBC%number_of_segments
     segment => OBC%segment(n)
-    if (.not.(segment%on_pe .and. associated(segment%tr_Reg))) cycle
+    !GEM [PR 3] Category: (e) errors when use_temperature = false - do not skip h_res/radiation if tr_Reg unassociated
+    !GEM if (.not.(segment%on_pe .and. associated(segment%tr_Reg))) cycle
+    if (.not. segment%on_pe) cycle
 
     if (segment%is_E_or_W) then
       I = segment%HI%IsdB
@@ -6321,25 +6827,31 @@ subroutine remap_OBC_fields(G, GV, h_old, h_new, OBC, PCM_cell)
         endif
 
         ! Vertically remap the reservoir tracer concentrations
-        do m=1,segment%tr_Reg%ntseg
-          I_scale = 1.0 ; if (segment%tr_Reg%Tr(m)%scale /= 0.0) I_scale = 1.0 / segment%tr_Reg%Tr(m)%scale
+        !GEM [PR 3] Category: (e) errors when use_temperature = false - guard tracer loop by tr_Reg (added)
+        if (associated(segment%tr_Reg)) then
+        !GEM [PR 3] end
+          do m=1,segment%tr_Reg%ntseg
+            I_scale = 1.0 ; if (segment%tr_Reg%Tr(m)%scale /= 0.0) I_scale = 1.0 / segment%tr_Reg%Tr(m)%scale
 
-          if (present(PCM_cell)) then
-            call remapping_core_h(OBC%remap_h_CS, nz, h1, segment%tr_Reg%Tr(m)%tres(I,j,:), nz, h2, tr_column, &
-                                  PCM_cell=PCM)
-          else
-            call remapping_core_h(OBC%remap_h_CS, nz, h1, segment%tr_Reg%Tr(m)%tres(I,j,:), nz, h2, tr_column)
-          endif
+            if (present(PCM_cell)) then
+              call remapping_core_h(OBC%remap_h_CS, nz, h1, segment%tr_Reg%Tr(m)%tres(I,j,:), nz, h2, tr_column, &
+                                    PCM_cell=PCM)
+            else
+              call remapping_core_h(OBC%remap_h_CS, nz, h1, segment%tr_Reg%Tr(m)%tres(I,j,:), nz, h2, tr_column)
+            endif
 
-          ! Possibly underflow any very tiny tracer concentrations to 0?
+            ! Possibly underflow any very tiny tracer concentrations to 0?
 
-          ! Update tracer concentrations
-          segment%tr_Reg%Tr(m)%tres(I,j,:) = tr_column(:)
-          if (allocated(OBC%tres_x)) then ; do k=1,nz
-            OBC%tres_x(I,j,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(I,j,k)
-          enddo ; endif
+            ! Update tracer concentrations
+            segment%tr_Reg%Tr(m)%tres(I,j,:) = tr_column(:)
+            if (allocated(OBC%tres_x)) then ; do k=1,nz
+              OBC%tres_x(I,j,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(I,j,k)
+            enddo ; endif
 
-        enddo
+          enddo
+        !GEM [PR 3] Category: (e) errors when use_temperature = false - end associated(tr_Reg) guard (added)
+        endif
+        !GEM [PR 3] end
 
         ! Vertically remap the reservoir thicknesses?
         if (associated(segment%h_Reg)) then
@@ -6410,25 +6922,31 @@ subroutine remap_OBC_fields(G, GV, h_old, h_new, OBC, PCM_cell)
         endif
 
         ! Vertically remap the reservoir tracer concentrations
-        do m=1,segment%tr_Reg%ntseg
-          I_scale = 1.0 ; if (segment%tr_Reg%Tr(m)%scale /= 0.0) I_scale = 1.0 / segment%tr_Reg%Tr(m)%scale
+        !GEM [PR 3] Category: (e) errors when use_temperature = false - guard tracer loop by tr_Reg (added)
+        if (associated(segment%tr_Reg)) then
+        !GEM [PR 3] end
+          do m=1,segment%tr_Reg%ntseg
+            I_scale = 1.0 ; if (segment%tr_Reg%Tr(m)%scale /= 0.0) I_scale = 1.0 / segment%tr_Reg%Tr(m)%scale
 
-          if (present(PCM_cell)) then
-            call remapping_core_h(OBC%remap_h_CS, nz, h1, segment%tr_Reg%Tr(m)%tres(i,J,:), nz, h2, tr_column, &
-                                  PCM_cell=PCM)
-          else
-            call remapping_core_h(OBC%remap_h_CS, nz, h1, segment%tr_Reg%Tr(m)%tres(i,J,:), nz, h2, tr_column)
-          endif
+            if (present(PCM_cell)) then
+              call remapping_core_h(OBC%remap_h_CS, nz, h1, segment%tr_Reg%Tr(m)%tres(i,J,:), nz, h2, tr_column, &
+                                    PCM_cell=PCM)
+            else
+              call remapping_core_h(OBC%remap_h_CS, nz, h1, segment%tr_Reg%Tr(m)%tres(i,J,:), nz, h2, tr_column)
+            endif
 
-          ! Possibly underflow any very tiny tracer concentrations to 0?
+            ! Possibly underflow any very tiny tracer concentrations to 0?
 
-          ! Update tracer concentrations
-          segment%tr_Reg%Tr(m)%tres(i,J,:) = tr_column(:)
-          if (allocated(OBC%tres_y)) then ; do k=1,nz
-            OBC%tres_y(i,J,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(i,J,k)
-          enddo ; endif
+            ! Update tracer concentrations
+            segment%tr_Reg%Tr(m)%tres(i,J,:) = tr_column(:)
+            if (allocated(OBC%tres_y)) then ; do k=1,nz
+              OBC%tres_y(i,J,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(i,J,k)
+            enddo ; endif
 
-        enddo
+          enddo
+        !GEM [PR 3] Category: (e) errors when use_temperature = false - end associated(tr_Reg) guard (added)
+        endif
+        !GEM [PR 3] end
 
         ! Vertically remap the reservoir thicknesses?
         if (associated(segment%h_Reg)) then
@@ -6545,7 +7063,12 @@ subroutine adjustSegmentEtaToFitBathymetry(G, GV, US, segment, fld, at_node, end
     if (segment%is_E_or_W) then
       I = Is
       do J=Js,Je
-        dz_tot(I,J) = 0.5*(segment%dZtot(I,j) + segment%dZtot(I,j+1))
+        !GEM [PR 6] Category: (a) obc algo - unmasked average mismatches mask-weighted dz_stack at coastal nodes
+        !GEM dz_tot(I,J) = 0.5*(segment%dZtot(I,j) + segment%dZtot(I,j+1))
+        if ((G%mask2dCu(I,j) > 0.0) .or. (G%mask2dCu(I,j+1) > 0.0)) then
+          dz_tot(I,J) = (G%mask2dCu(I,j)*segment%dZtot(I,j) + G%mask2dCu(I,j+1)*segment%dZtot(I,j+1)) / &
+                        (G%mask2dCu(I,j) + G%mask2dCu(I,j+1))
+        endif
       enddo
       ! Do not extrapolate past the end of a global segment.
       ! ### For a concave corner between segments, perhaps we should do something more sophisticated.
@@ -6558,7 +7081,12 @@ subroutine adjustSegmentEtaToFitBathymetry(G, GV, US, segment, fld, at_node, end
     else
       J = Js
       do I=Is,Ie
-        dz_tot(I,J) = 0.5*(segment%dZtot(i,J) + segment%dZtot(i+1,J))
+        !GEM [PR 6] Category: (a) obc algo - unmasked average mismatches mask-weighted dz_stack at coastal nodes
+        !GEM dz_tot(I,J) = 0.5*(segment%dZtot(i,J) + segment%dZtot(i+1,J))
+        if ((G%mask2dCv(i,J) > 0.0) .or. (G%mask2dCv(i+1,J) > 0.0)) then
+          dz_tot(I,J) = (G%mask2dCv(i,J)*segment%dZtot(i,J) + G%mask2dCv(i+1,J)*segment%dZtot(i+1,J)) / &
+                        (G%mask2dCv(i,J) + G%mask2dCv(i+1,J))
+        endif
       enddo
       ! Do not extrapolate past the end of a global segment.
       if (Is == segment%Is_obc) dz_tot(Is,J) = segment%dZtot(is+1,J)
@@ -6695,7 +7223,9 @@ subroutine rotate_OBC_config(OBC_in, G_in, OBC, G, turns)
   OBC%reverse_segment_order = OBC_in%reverse_segment_order
 
   ! Segment rotation
-  allocate(OBC%segment(0:OBC%number_of_segments))
+  !GEM [PR 5] Category: (a) obc algo - allocate segments from 1, not 0
+  !GEM allocate(OBC%segment(0:OBC%number_of_segments))
+  allocate(OBC%segment(1:OBC%number_of_segments))
   do l_seg=1,OBC%number_of_segments
     call rotate_OBC_segment_config(OBC_in%segment(l_seg), G_in, OBC%segment(l_seg), G, turns)
     ! Data stored in setup_[uv]_point_obc is needed for allocate_obc_segment_data
@@ -6757,9 +7287,22 @@ subroutine rotate_OBC_config(OBC_in, G_in, OBC, G, turns)
   OBC%gamma_uv = OBC_in%gamma_uv
   OBC%rx_max = OBC_in%rx_max
   OBC%OBC_pe = OBC_in%OBC_pe
+  !GEM [PR 4] Category: (c) reservoirs - copy and rotate thickness reservoir flags (added)
+  OBC%use_h_res = OBC_in%use_h_res
+  if (modulo(turns, 2) == 0) then
+    OBC%thickness_x_reservoirs_used = OBC_in%thickness_x_reservoirs_used
+    OBC%thickness_y_reservoirs_used = OBC_in%thickness_y_reservoirs_used
+  else
+    OBC%thickness_x_reservoirs_used = OBC_in%thickness_y_reservoirs_used
+    OBC%thickness_y_reservoirs_used = OBC_in%thickness_x_reservoirs_used
+  endif
+  !GEM [PR 4] end
 
   ! These are run-time parameters that are read in via open_boundary_config
   OBC%debug = OBC_in%debug
+  !GEM [PR 5] Category: (a) obc algo, (d) input parameter related error - copy nk_OBC_debug (added)
+  OBC%nk_OBC_debug = OBC_in%nk_OBC_debug
+  !GEM [PR 5] end
   OBC%ramp = OBC_in%ramp
   OBC%ramping_is_activated = OBC_in%ramping_is_activated
   OBC%ramp_timescale = OBC_in%ramp_timescale
@@ -6851,63 +7394,68 @@ subroutine rotate_OBC_segment_config(segment_in, G_in, segment, G, turns)
   segment%Velocity_nudging_timescale_out = segment_in%Velocity_nudging_timescale_out
 
   ! Rotate segment indices
+  !GEM [PR 5] Category: (a) obc algo - only rotate [IJ][se]_obc when segment_in%on_pe is true (added)
+  if (segment_in%on_pe) then
+  !GEM [PR 5] end
+    ! Reverse engineer the input [IJ][se]_obc segment indices
+    ! NOTE: The values stored in the segment are always saved in ascending order,
+    !   e.g. (is < ie).  In order to use setup_segment_indices, we reorder the
+    !   indices here to indicate face direction.
+    !   Segment indices are also indexed locally, so here we convert to global indices
+    if (segment_in%direction == OBC_DIRECTION_N) then
+      Is_obc_in = segment_in%Ie_obc + G_in%idg_offset
+      Ie_obc_in = segment_in%Is_obc + G_in%idg_offset
+    else
+      Is_obc_in = segment_in%Is_obc + G_in%idg_offset
+      Ie_obc_in = segment_in%Ie_obc + G_in%idg_offset
+    endif
 
-  ! Reverse engineer the input [IJ][se]_obc segment indices
-  ! NOTE: The values stored in the segment are always saved in ascending order,
-  !   e.g. (is < ie).  In order to use setup_segment_indices, we reorder the
-  !   indices here to indicate face direction.
-  !   Segment indices are also indexed locally, so here we convert to global indices
-  if (segment_in%direction == OBC_DIRECTION_N) then
-    Is_obc_in = segment_in%Ie_obc + G_in%idg_offset
-    Ie_obc_in = segment_in%Is_obc + G_in%idg_offset
-  else
-    Is_obc_in = segment_in%Is_obc + G_in%idg_offset
-    Ie_obc_in = segment_in%Ie_obc + G_in%idg_offset
+    if (segment_in%direction == OBC_DIRECTION_W) then
+      Js_obc_in = segment_in%Je_obc + G_in%jdg_offset
+      Je_obc_in = segment_in%Js_obc + G_in%jdg_offset
+    else
+      Js_obc_in = segment_in%Js_obc + G_in%jdg_offset
+      Je_obc_in = segment_in%Je_obc + G_in%jdg_offset
+    endif
+
+    ! Rotate the global indices of the segment according to the number of turns.
+    if (qturns == 0) then
+      Is_obc = Is_obc_in ; Ie_obc = Ie_obc_in
+      Js_obc = Js_obc_in ; Je_obc = Je_obc_in
+    elseif (qturns == 1) then
+      Is_obc = G_in%JegB - Js_obc_in ; Ie_obc = G_in%JegB - Je_obc_in
+      Js_obc = Is_obc_in ; Je_obc = Ie_obc_in
+    elseif (qturns == 2) then
+      Is_obc = G_in%IegB - Is_obc_in ; Ie_obc = G_in%IegB - Ie_obc_in
+      Js_obc = G_in%JegB - Js_obc_in ; Je_obc = G_in%JegB - Je_obc_in
+    elseif (qturns == 3) then
+      Is_obc = Js_obc_in ; Ie_obc = Je_obc_in
+      Js_obc = G_in%IegB - Is_obc_in ; Je_obc = G_in%IegB - Ie_obc_in
+    endif
+
+    ! Orientation is based on the index ordering, and setup_segment_indices
+    ! is based on the original order in the intput files.
+    call setup_segment_indices(G, segment, Is_obc, Ie_obc, Js_obc, Je_obc)
+
+    ! Re-order [IJ][se]_obc back to ascending, and remove the global indexing offset.
+    if (Is_obc > Ie_obc) then
+      segment%Is_obc = Ie_obc - G%idg_offset
+      segment%Ie_obc = Is_obc - G%idg_offset
+    else
+      segment%Is_obc = Is_obc - G%idg_offset
+      segment%Ie_obc = Ie_obc - G%idg_offset
+    endif
+
+    if (Js_obc > Je_obc) then
+      segment%Js_obc = Je_obc - G%jdg_offset
+      segment%Je_obc = Js_obc - G%jdg_offset
+    else
+      segment%Js_obc = Js_obc - G%jdg_offset
+      segment%Je_obc = Je_obc - G%jdg_offset
+    endif
+  !GEM [PR 5] Category: (a) obc algo - end segment_in%on_pe guard (added)
   endif
-
-  if (segment_in%direction == OBC_DIRECTION_W) then
-    Js_obc_in = segment_in%Je_obc + G_in%jdg_offset
-    Je_obc_in = segment_in%Js_obc + G_in%jdg_offset
-  else
-    Js_obc_in = segment_in%Js_obc + G_in%jdg_offset
-    Je_obc_in = segment_in%Je_obc + G_in%jdg_offset
-  endif
-
-  ! Rotate the global indices of the segment according to the number of turns.
-  if (qturns == 0) then
-    Is_obc = Is_obc_in ; Ie_obc = Ie_obc_in
-    Js_obc = Js_obc_in ; Je_obc = Je_obc_in
-  elseif (qturns == 1) then
-    Is_obc = G_in%JegB - Js_obc_in ; Ie_obc = G_in%JegB - Je_obc_in
-    Js_obc = Is_obc_in ; Je_obc = Ie_obc_in
-  elseif (qturns == 2) then
-    Is_obc = G_in%IegB - Is_obc_in ; Ie_obc = G_in%IegB - Ie_obc_in
-    Js_obc = G_in%JegB - Js_obc_in ; Je_obc = G_in%JegB - Je_obc_in
-  elseif (qturns == 3) then
-    Is_obc = Js_obc_in ; Ie_obc = Je_obc_in
-    Js_obc = G_in%IegB - Is_obc_in ; Je_obc = G_in%IegB - Ie_obc_in
-  endif
-
-  ! Orientation is based on the index ordering, and setup_segment_indices
-  ! is based on the original order in the intput files.
-  call setup_segment_indices(G, segment, Is_obc, Ie_obc, Js_obc, Je_obc)
-
-  ! Re-order [IJ][se]_obc back to ascending, and remove the global indexing offset.
-  if (Is_obc > Ie_obc) then
-    segment%Is_obc = Ie_obc - G%idg_offset
-    segment%Ie_obc = Is_obc - G%idg_offset
-  else
-    segment%Is_obc = Is_obc - G%idg_offset
-    segment%Ie_obc = Ie_obc - G%idg_offset
-  endif
-
-  if (Js_obc > Je_obc) then
-    segment%Js_obc = Je_obc - G%jdg_offset
-    segment%Je_obc = Js_obc - G%jdg_offset
-  else
-    segment%Js_obc = Js_obc - G%jdg_offset
-    segment%Je_obc = Je_obc - G%jdg_offset
-  endif
+  !GEM [PR 5] end
 
   ! Reconfigure the directional flags
   segment%direction = rotate_OBC_segment_direction(segment_in%direction, turns)
@@ -7044,6 +7592,9 @@ subroutine write_OBC_info(OBC, G, GV, US)
   integer :: unrot_dir  ! This indicates the logical orientation a segment would have had
                         ! without grid rotation
   integer :: c          ! Used to loop over tidal constituents
+  !GEM [PR 5] Category: (a) obc algo - temp for unscaled inverse length scale (added)
+  real :: inv_L         ! Unscaled inverse length scale [m-1] or sentinel [nondim]
+  !GEM [PR 5] end
   character(len=1024) :: mesg
 
   turns = modulo(G%HI%turns, 4)
@@ -7099,7 +7650,10 @@ subroutine write_OBC_info(OBC, G, GV, US)
     enddo
   endif
   if (OBC%ramp) then
-    write(mesg, '("ramp_values ", 3ES16.6)') OBC%ramp_timescale, OBC%trunc_ramp_time, OBC%ramp_value
+    !GEM [PR 5] Category: (a) obc algo - unscale ramp_timescale and trunc_ramp_time to seconds
+    !GEM write(mesg, '("ramp_values ", 3ES16.6)') OBC%ramp_timescale, OBC%trunc_ramp_time, OBC%ramp_value
+    write(mesg, '("ramp_values ", 3ES16.6)') &
+          US%T_to_s*OBC%ramp_timescale, US%T_to_s*OBC%trunc_ramp_time, OBC%ramp_value
     call MOM_mesg(mesg, verb=1)
   endif
   write(mesg, '("gamma_uv ", ES16.6)') OBC%gamma_uv
@@ -7156,13 +7710,26 @@ subroutine write_OBC_info(OBC, G, GV, US)
     endif
     ! if (segment%is_E_or_W_2)    call MOM_mesg("  is_E_or_W_2", verb=1)
 
-    write(mesg, '("  Tr_InvLscale_out ", ES16.6)') segment%Tr_InvLscale_out*US%m_to_L
+    !GEM [PR 5] Category: (a) obc algo - do not rescale negative sentinel values by US%m_to_L
+    !GEM write(mesg, '("  Tr_InvLscale_out ", ES16.6)') segment%Tr_InvLscale_out*US%m_to_L
+    !GEM call MOM_mesg(mesg, verb=1)
+    !GEM write(mesg, '("  Tr_InvLscale_in ", ES16.6)') segment%Tr_InvLscale_in*US%m_to_L
+    !GEM call MOM_mesg(mesg, verb=1)
+    !GEM write(mesg, '("  Th_InvLscale_out ", ES16.6)') segment%Th_InvLscale_out*US%m_to_L
+    !GEM call MOM_mesg(mesg, verb=1)
+    !GEM write(mesg, '("  Th_InvLscale_in ", ES16.6)') segment%Th_InvLscale_in*US%m_to_L
+    !GEM call MOM_mesg(mesg, verb=1)
+    inv_L = segment%Tr_InvLscale_out ; if (inv_L > 0.0) inv_L = inv_L * US%m_to_L
+    write(mesg, '("  Tr_InvLscale_out ", ES16.6)') inv_L
     call MOM_mesg(mesg, verb=1)
-    write(mesg, '("  Tr_InvLscale_in ", ES16.6)') segment%Tr_InvLscale_in*US%m_to_L
+    inv_L = segment%Tr_InvLscale_in ; if (inv_L > 0.0) inv_L = inv_L * US%m_to_L
+    write(mesg, '("  Tr_InvLscale_in ", ES16.6)') inv_L
     call MOM_mesg(mesg, verb=1)
-    write(mesg, '("  Th_InvLscale_out ", ES16.6)') segment%Th_InvLscale_out*US%m_to_L
+    inv_L = segment%Th_InvLscale_out ; if (inv_L > 0.0) inv_L = inv_L * US%m_to_L
+    write(mesg, '("  Th_InvLscale_out ", ES16.6)') inv_L
     call MOM_mesg(mesg, verb=1)
-    write(mesg, '("  Th_InvLscale_in ", ES16.6)') segment%Th_InvLscale_in*US%m_to_L
+    inv_L = segment%Th_InvLscale_in ; if (inv_L > 0.0) inv_L = inv_L * US%m_to_L
+    write(mesg, '("  Th_InvLscale_in ", ES16.6)') inv_L
     call MOM_mesg(mesg, verb=1)
 
   enddo
@@ -7252,13 +7819,21 @@ subroutine chksum_OBC_segment_data(segment, GV, US, nk, nseg_out)
     if (segment%is_E_or_W) then
       if (allocated(segment%rx_norm_obl)) &
         call write_3d_array_vals("rx_norm_obl"//trim(sn), segment%rx_norm_obl, dir, nk, unscale=US%L_T_to_m_s**2)
+      !GEM [PR 5] Category: (a) obc algo - missing tang sign factor on tangential oblique rate
+      !GEM if (allocated(segment%ry_norm_obl)) &
+!GEM call write_3d_array_vals("ry_norm_obl"//trim(sn), segment%ry_norm_obl, dir, nk, unscale=US%L_T_to_m_s**2)
       if (allocated(segment%ry_norm_obl)) &
-        call write_3d_array_vals("ry_norm_obl"//trim(sn), segment%ry_norm_obl, dir, nk, unscale=US%L_T_to_m_s**2)
+        call write_3d_array_vals("ry_norm_obl"//trim(sn), segment%ry_norm_obl, dir, nk, &
+                                 unscale=tang*US%L_T_to_m_s**2)
     else ! The x- and y- directions are swapped.
       if (allocated(segment%ry_norm_obl)) &
         call write_3d_array_vals("rx_norm_obl"//trim(sn), segment%ry_norm_obl, dir, nk, unscale=US%L_T_to_m_s**2)
+      !GEM [PR 5] Category: (a) obc algo - missing tang sign factor on tangential oblique rate
+      !GEM if (allocated(segment%rx_norm_obl)) &
+!GEM call write_3d_array_vals("ry_norm_obl"//trim(sn), segment%rx_norm_obl, dir, nk, unscale=US%L_T_to_m_s**2)
       if (allocated(segment%rx_norm_obl)) &
-        call write_3d_array_vals("ry_norm_obl"//trim(sn), segment%rx_norm_obl, dir, nk, unscale=US%L_T_to_m_s**2)
+        call write_3d_array_vals("ry_norm_obl"//trim(sn), segment%rx_norm_obl, dir, nk, &
+                                 unscale=tang*US%L_T_to_m_s**2)
     endif
 
     if (allocated(segment%cff_normal)) &

@@ -52,6 +52,13 @@ use benchmark_initialization, only : benchmark_initialize_thickness
 use benchmark_initialization, only : benchmark_init_temperature_salinity
 use Neverworld_initialization, only : Neverworld_initialize_thickness
 use circle_obcs_initialization, only : circle_obcs_initialize_thickness
+use circle_obcs_initialization, only : circle_obcs_initialize_temperature_salinity
+use baroclinic_vortex_initialization, only : baroclinic_vortex_initialize_thickness
+use baroclinic_vortex_initialization, only : baroclinic_vortex_initialize_temperature_salinity
+use baroclinic_vortex_initialization, only : baroclinic_vortex_initialize_velocity
+use coastal_jet_obc_initialization, only : coastal_jet_initialize_thickness
+use coastal_jet_obc_initialization, only : coastal_jet_initialize_temperature_salinity
+use coastal_jet_obc_initialization, only : coastal_jet_initialize_velocity
 use lock_exchange_initialization, only : lock_exchange_initialize_thickness
 use external_gwave_initialization, only : external_gwave_initialize_thickness
 use DOME2d_initialization, only : DOME2d_initialize_thickness
@@ -290,6 +297,8 @@ subroutine MOM_initialize_state(u, v, h, tv, Time, G, GV, US, PF, dirs, &
              " \t dumbbell - sloshing channel ICs. \n"//&
              " \t soliton - Equatorial Rossby soliton. \n"//&
              " \t rossby_front - a mixed layer front in thermal wind balance.\n"//&
+             " \t baroclinic_vortex - geostrophic baroclinic mesoscale vortex.\n"//&
+             " \t coastal_jet - sloping-shelf baroclinic coastal Bickley jet.\n"//&
              " \t USER - call a user modified routine.", &
              default="uniform", do_not_log=just_read)
     select case (trim(h_config))
@@ -348,6 +357,10 @@ subroutine MOM_initialize_state(u, v, h, tv, Time, G, GV, US, PF, dirs, &
       case ("rossby_front")
         call Rossby_front_initialize_thickness(h, G, GV, US, PF, just_read=just_read)
         convert = .false.  ! Rossby_front initialization works directly in thickness units.
+      case ("baroclinic_vortex")
+        call baroclinic_vortex_initialize_thickness(dz, depth_tot, G, GV, US, PF, just_read=just_read)
+      case ("coastal_jet")
+        call coastal_jet_initialize_thickness(dz, depth_tot, G, GV, US, PF, just_read=just_read)
       case ("USER"); call user_initialize_thickness(dz, G, GV, PF, &
                               just_read=just_read)
       case default ; call MOM_error(FATAL,  "MOM_initialize_state: "//&
@@ -376,6 +389,9 @@ subroutine MOM_initialize_state(u, v, h, tv, Time, G, GV, US, PF, dirs, &
              " \t dumbbell - sloshing channel ICs. \n"//&
              " \t rossby_front - a mixed layer front in thermal wind balance.\n"//&
              " \t SCM_CVMix_tests - used in the SCM CVMix tests.\n"//&
+             " \t circle_obcs - linear stratification with optional radial disk anomaly.\n"//&
+             " \t baroclinic_vortex - geostrophic baroclinic mesoscale vortex.\n"//&
+             " \t coastal_jet - thermal-wind sloping-shelf coastal jet.\n"//&
              " \t USER - call a user modified routine.", &
              fail_if_missing=new_sim, do_not_log=just_read)
 !            " \t baroclinic_zone - an analytic baroclinic zone. \n"//&
@@ -383,7 +399,8 @@ subroutine MOM_initialize_state(u, v, h, tv, Time, G, GV, US, PF, dirs, &
       ! Check for incompatible THICKNESS_CONFIG and TS_CONFIG settings
       if (new_sim .and. (.not.convert)) then ; select case (trim(config))
         case ("DOME2D", "ISOMIP", "adjustment2d", "baroclinic_zone", "sloshing", &
-              "seamount", "dumbbell", "SCM_CVMix_tests", "dense")
+              "seamount", "dumbbell", "SCM_CVMix_tests", "dense", &
+              "circle_obcs", "baroclinic_vortex", "coastal_jet")
           call MOM_error(FATAL, "TS_CONFIG = "//trim(config)//" does not work with thicknesses "//&
               "that have already been converted to thickness units, as is the case with "//&
               "THICKNESS_CONFIG = "//trim(h_config)//".")
@@ -422,6 +439,15 @@ subroutine MOM_initialize_state(u, v, h, tv, Time, G, GV, US, PF, dirs, &
                                            G, GV, US, PF, just_read=just_read)
         case ("dense"); call dense_water_initialize_TS(G, GV, US, PF, tv%T, tv%S, &
                                  dz, just_read=just_read)
+        case ("circle_obcs")
+          call circle_obcs_initialize_temperature_salinity(tv%T, tv%S, dz, G, GV, US, PF, &
+                                                           just_read=just_read)
+        case ("baroclinic_vortex")
+          call baroclinic_vortex_initialize_temperature_salinity(tv%T, tv%S, dz, G, GV, US, PF, &
+                                                                 just_read=just_read)
+        case ("coastal_jet")
+          call coastal_jet_initialize_temperature_salinity(tv%T, tv%S, dz, G, GV, US, PF, &
+                                                           just_read=just_read)
         case ("USER"); call user_init_temperature_salinity(tv%T, tv%S, G, GV, PF, &
                                 just_read=just_read)
         case default
@@ -503,6 +529,8 @@ subroutine MOM_initialize_state(u, v, h, tv, Time, G, GV, US, PF, dirs, &
        " \t\t parameters INITIAL_U_CONST and INITIAL_V_CONST).\n"//&
        " \t rossby_front - a mixed layer front in thermal wind balance.\n"//&
        " \t soliton - Equatorial Rossby soliton.\n"//&
+       " \t baroclinic_vortex - geostrophic baroclinic mesoscale vortex.\n"//&
+       " \t coastal_jet - thermal-wind sloping-shelf coastal jet.\n"//&
        " \t USER - call a user modified routine.", default="zero", &
        do_not_log=just_read)
   select case (trim(config))
@@ -514,6 +542,10 @@ subroutine MOM_initialize_state(u, v, h, tv, Time, G, GV, US, PF, dirs, &
     case ("rossby_front"); call Rossby_front_initialize_velocity(u, v, h, &
                                      G, GV, US, PF, just_read)
     case ("soliton"); call soliton_initialize_velocity(u, v, G, GV, US, PF, just_read)
+    case ("baroclinic_vortex")
+      call baroclinic_vortex_initialize_velocity(u, v, G, GV, US, PF, just_read)
+    case ("coastal_jet")
+      call coastal_jet_initialize_velocity(u, v, h, G, GV, US, PF, just_read)
     case ("USER"); call user_initialize_velocity(u, v, G, GV, US, PF, just_read)
     case default ; call MOM_error(FATAL,  "MOM_initialize_state: "//&
           "Unrecognized velocity configuration "//trim(config))

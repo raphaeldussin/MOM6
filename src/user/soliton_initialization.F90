@@ -50,6 +50,7 @@ subroutine soliton_initialize_thickness(h, depth_tot, G, GV, US, param_file, jus
   real    :: L_eq       ! The equatorial deformation radius used in nondimensionalizing this problem [L ~> m]
   real    :: scale_pos  ! A conversion factor to nondimensionalize the axis units, usually [m-1]
   real    :: x0    ! Initial x-position of the soliton in the same units as geoLonT, often [m].
+  real    :: x0_frac ! Initial x-position of the soliton as a fraction of LENLON [nondim]
   real    :: y0    ! Initial y-position of the soliton in the same units as geoLatT, often [m].
   real    :: x, y  ! Nondimensionalized positions [nondim]
   real    :: I_nz  ! The inverse of the number of layers [nondim]
@@ -72,6 +73,9 @@ subroutine soliton_initialize_thickness(h, depth_tot, G, GV, US, param_file, jus
   call get_param(param_file, mdl, "BETA", beta, &
                  "The northward gradient of the Coriolis parameter with the betaplane option.", &
                  units="m-1 s-1", default=0.0, scale=US%T_to_s*US%L_to_m, do_not_log=.true.)
+  call get_param(param_file, mdl, "SOLITON_X0_FRAC", x0_frac, &
+                 "Initial zonal position of the Rossby soliton as a fraction of LENLON.", &
+                 units="nondim", default=2.0/3.0, do_not_log=just_read)
 
   if (just_read) return ! All run-time parameters have been read, so return.
 
@@ -89,7 +93,7 @@ subroutine soliton_initialize_thickness(h, depth_tot, G, GV, US, param_file, jus
   scale_pos = G%grid_unit_to_L / L_eq
   I_nz = 1.0 / real(nz)
 
-  x0 = 2.0*G%len_lon/3.0
+  x0 = G%west_lon + x0_frac * G%len_lon
   y0 = 0.0
   val1 = 0.395
   val2 = max_depth * 0.771*(val1*val1)
@@ -127,6 +131,7 @@ subroutine soliton_initialize_velocity(u, v, G, GV, US, param_file, just_read)
   real    :: L_eq       ! The equatorial deformation radius used in nondimensionalizing this problem [L ~> m]
   real    :: scale_pos  ! A conversion factor to nondimensionalize the axis units, usually [m-1]
   real    :: x0    ! Initial x-position of the soliton in the same units as geoLonT, often [m].
+  real    :: x0_frac ! Initial x-position of the soliton as a fraction of LENLON [nondim]
   real    :: y0    ! Initial y-position of the soliton in the same units as geoLatT, often [m].
   real    :: x, y  ! Nondimensionalized positions [nondim]
   real    :: val1  ! A nondimensionlized zonal decay scale [nondim]
@@ -145,6 +150,9 @@ subroutine soliton_initialize_velocity(u, v, G, GV, US, param_file, just_read)
   call get_param(param_file, mdl, "BETA", beta, &
                  "The northward gradient of the Coriolis parameter with the betaplane option.", &
                  units="m-1 s-1", default=0.0, scale=US%T_to_s*US%L_to_m, do_not_log=.true.)
+  call get_param(param_file, mdl, "SOLITON_X0_FRAC", x0_frac, &
+                 "Initial zonal position of the Rossby soliton as a fraction of LENLON.", &
+                 units="nondim", default=2.0/3.0, do_not_log=.true.)
 
   if (just_read) return ! All run-time parameters have been read, so return.
 
@@ -161,7 +169,7 @@ subroutine soliton_initialize_velocity(u, v, G, GV, US, param_file, just_read)
   L_eq = sqrt(cg_max / abs(beta))
   scale_pos = G%grid_unit_to_L / L_eq
 
-  x0 = 2.0*G%len_lon/3.0
+  x0 = G%west_lon + x0_frac * G%len_lon
   y0 = 0.0
   val1 = 0.395
   val2 = cg_max * 0.771*(val1*val1)
@@ -180,8 +188,8 @@ subroutine soliton_initialize_velocity(u, v, G, GV, US, param_file, just_read)
   enddo ; enddo
   do j = G%jsc-1,G%jec+1 ; do I = G%isc,G%iec
     do k = 1, nz
-      x = 0.5*(G%geoLonT(i,j+1)+G%geoLonT(i,j))-x0
-      y = 0.5*(G%geoLatT(i,j+1)+G%geoLatT(i,j))-y0
+      x = (0.5*(G%geoLonT(i,j+1)+G%geoLonT(i,j))-x0) * scale_pos
+      y = (0.5*(G%geoLatT(i,j+1)+G%geoLatT(i,j))-y0) * scale_pos
       val3 = exp(-val1*x)
       val4 = val2*((2.0*val3/(1.0+(val3*val3)))**2)
       v(i,J,k) = 2.0*val4*y*(-2.0*val1*tanh(val1*x)) * exp(-0.5*y*y)
